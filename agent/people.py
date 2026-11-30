@@ -444,7 +444,7 @@ path_to_win: 2-4 concrete things the seller could do to win them. fit_reasons, o
 
 
 async def case_study(body, directory=LEADS_DIR):
-    """The user asked for a case study of a similar company that grew (it uses Exa, about $0.03-0.05)."""
+    """The user asked for a case study of a similar company that grew (3 searches with the chosen engine, about $0.03-0.05)."""
     async def fn(company, result, _where):
         got = await find_case_study(company, (result.get("campaign") or {}).get("icp") or {})
         company["case_study"] = got["case_study"]

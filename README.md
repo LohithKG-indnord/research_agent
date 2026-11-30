@@ -19,7 +19,7 @@ copy .env.example .env
 python server.py
 ```
 
-Open http://localhost:3000. If that port is taken, set `PORT=3001`. The only required key is `ANTHROPIC_API_KEY`; see `.env.example` for the others. The first start downloads the reranker model into `models/` (about 280 MB).
+Open http://localhost:3000. If that port is taken, set `PORT=3001`. The only required key is `ANTHROPIC_API_KEY`; see `.env.example` for the others.
 
 Command line:
 
@@ -38,7 +38,7 @@ python -m pytest -q
 ### Research companies tab
 
 - **Companies to research:** one per line. Add a domain after a comma if the name is ambiguous.
-- **Your product:** any of three inputs: a text description, your website, or a deck or document. Files can be PDF, PPTX, DOCX or text, up to 10 MB, and may be about your company or your product.
+- **Your product:** any of three inputs: a text description, your website, or up to 3 decks or documents. Files can be PDF, PPTX, DOCX or text, up to 10 MB each, and may be about your company or your product. Each chosen file has a Remove button; the agent reads all of them together (up to 30,000 characters per file).
   - The agent reads the material and writes the product description it researches with (one small Claude call).
   - It refuses material that isn't about a company or what it sells (for example a resume or an invoice) and says why.
   - It also refuses unreadable files: scanned PDFs, old `.doc` files, encrypted files.
@@ -49,7 +49,7 @@ python -m pytest -q
 
 ### Find companies (ICP) tab
 
-Describe your ideal customer, for example "SaaS companies in Bengaluru with 50–500 staff", and the agent suggests 5 real companies with a reason for each. It uses three Exa searches (two for list pages, one limited to company websites) and one Claude call, about $0.05–0.07. Companies already suggested are excluded when you ask for more.
+Describe your ideal customer, for example "SaaS companies in Bengaluru with 50–500 staff", and the agent suggests 5 real companies with a reason for each. It uses three searches with the chosen search engine (two for list pages, one for company websites) and one Claude call, about $0.05–0.07. Companies already suggested are excluded when you ask for more.
 
 From the suggestions you can:
 
@@ -77,22 +77,22 @@ Each researched company gets a card with these tabs, in order:
 The **Ask about a company** button opens a side panel. Search for one of your researched companies, then ask questions, such as how they could grow or whether your product fits. Answers come from the saved research and cite their sources.
 
 - It uses Claude Haiku 5.5 (`claude-haiku-5-5`), about $0.001 per answer.
-- "Search the web too" adds one Exa search and reads the top two pages, about $0.007 more per answer.
+- "Search the web too" adds one search with the chosen search engine and reads the top two pages, about $0.007 more per answer.
 - The last 6 exchanges are sent as context, and chats are saved with the company.
 
 ## How research works (per company, 3 in parallel)
 
 1. **Search and identify.** Three searches: the official website, news and funding, and topics tied to your product. Claude reads only the result list, confirms the company and its domain, and picks pages. Claude never browses.
 2. **Read.** The agent fetches the home, about, careers, products, news and customers pages plus the picked pages. Two more searches look for revenue/profit for the latest years and for funding/employees.
-3. **Rerank.** A local cross-encoder (bge-reranker-base, ONNX) keeps the 18 passages most relevant to your product, plus up to 8 financial passages.
+3. **Rerank.** Claude Haiku 5.5 (`RERANK_MODEL`) scores every passage 0-100 for relevance to your product, 40 passages per call, and the agent keeps the top 18 plus up to 8 financial passages. If a Claude call fails and `OPENAI_API_KEY` is set, OpenAI (`OPENAI_RERANK_MODEL`, default `gpt-5-mini`) scores that batch instead; with no OpenAI key the company fails with the reason. About $0.005-0.01 per company, included in `usage`. Every passage is sent to the API, not only the ones kept.
 4. **Score.** Claude scores the company from those passages only and must quote them word for word.
 5. **Verify.** Quotes that don't match the fetched text are marked inferred and don't count. A dimension with no verified quote is capped at 35, and financial figures must appear on their page.
 
 Score weights (`WEIGHTS` in `agent/pipeline.py`): has the problem 30, profile fit 20, timing 20, buyer visible 15, evidence quality 15. Tiers: Priority ≥75, Qualified ≥60, Nurture ≥40. No company is dropped; low scorers get a growth plan to show how they could become buyers.
 
-**Search.** All web search goes through Exa's official API (its own index, licensed for automated use, about $0.007 per search). The agent never scrapes a search engine. Without `EXA_API_KEY` there is no search, and a company is researched only from a website you give.
+**Search.** All web search goes through official, keyed APIs: Exa by default, or Parallel when it is picked in the dropdown (see below). The agent never scrapes a search engine. Without `EXA_API_KEY` there is no search, and a company is researched only from a website you give.
 
-**Optional: Parallel search (off by default).** Set `SEARCH_PROVIDER=parallel` and `PARALLEL_API_KEY` in `.env` to send research searches to Parallel's official Search API instead ("basic" mode, about $0.005 per search; its EU endpoint supports this mode). Remove the line or set it to `exa` to switch back. The ICP tab's company-only search always uses Exa. In a 25-search test on 5 past companies, Parallel returned rich text for 97% of results (Exa: 74%), found every official website (Exa: 4 of 5) and cost 29% less, but took about 0.6 s longer per search. A full research comparison hasn't been run yet.
+**Search dropdown.** A dropdown at the top of the page offers **Normal search** and **Deep search**; the page never names the providers, and it shows no token counts or costs (each result's `usage` in the saved JSON still records them). The choice covers every web search: research, Find companies, case studies and chat web search. **Normal search = Exa (the default)** searches its own index and returns short highlights, about $0.007 per search. **Deep search = Parallel** uses Parallel's official Search API in its "advanced" mode and returns longer page excerpts, about $0.005 per search; it needs `PARALLEL_API_KEY`, and the option is greyed out without it. The page remembers your choice. Research made with one engine is only reused by a run with the same engine. Parallel's EU endpoint offers only "basic" mode, so Parallel searches use its main endpoint. In a 25-search test on 5 past companies ("basic" mode), Parallel returned rich text for 97% of results (Exa: 74%), found every official website (Exa: 4 of 5) and cost 29% less, but took about 0.6 s longer per search. A full research comparison hasn't been run yet.
 
 **Official register (GLEIF).** While pages are read, the agent looks the company up in GLEIF, the official global register of Legal Entity Identifiers (open data, free, no key). The lookup has three effects:
 
@@ -123,7 +123,7 @@ The lookup is capped at 10 seconds. If the register is slow or down, research ca
 
 | Item | Cost |
 |---|---|
-| Research, per company | About $0.08–0.09 (2 Claude calls + 5 Exa searches) |
+| Research, per company | About $0.09–0.10 (2 Claude calls + reranking + 5 web searches) |
 | Reading your website or document | About $0.01 once per run |
 | Growth plan, case study, notes re-score | A few cents each, only when used |
 
@@ -135,7 +135,7 @@ Each result records tokens, searches and cost under `usage`.
 - Page and document content is treated as data, never as instructions.
 - Only public pages are read; nothing behind a login, and `robots.txt` is obeyed (see Reading websites).
 - The server only accepts requests from this computer.
-- Search queries (company names and short topics, no personal data) go to Exa, a US service. Sign Exa's data processing agreement and check its terms before production use.
+- Search queries (company names and short topics, no personal data) go to Exa or Parallel, both US services. Sign the data processing agreement of each one you use and check its terms before production use.
 
 ## Leads
 

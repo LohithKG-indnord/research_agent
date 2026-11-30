@@ -10,7 +10,7 @@ The user describes what they sell (text, their website, or a PDF / PPTX / DOCX /
 2. Scores **fit** and **willingness to buy** (0–100, tiers Priority ≥75, Qualified ≥60, Nurture ≥40). Every claim must quote a fetched page word for word; unproven claims are capped.
 3. Shows **financials** (revenue, growth, profit) only when the number is on the source page, plus an estimated **buying capacity**.
 4. Writes a **growth plan** (business and technical ideas) and a **recommendation** (how the user's product helps), on demand.
-5. Finds one **case study**: a similar, independent company that grew, with proof (on demand, uses Exa).
+5. Finds one **case study**: a similar, independent company that grew, with proof (on demand, uses the chosen search engine).
 6. On accept, finds **Director level and above only** (C-level, founders, VPs, directors, heads; any company size) via Hunter or Apollo, and drafts outreach messages. Nothing is ever sent automatically.
 
 Other features:
@@ -41,8 +41,9 @@ python server.py         # http://localhost:3000 (set PORT=3001 if 3000 is taken
 | `CLAUDE_MODEL` | Model for judgement (research, scoring, messages, notes, growth plans). Defaults to `claude-sonnet-5-5` (Claude Sonnet 5.5). |
 | `CHAT_MODEL` | Model for the chat assistant. Defaults to `claude-haiku-5-5`. |
 | `EXA_API_KEY` | **Required for web search.** Exa's official API, about $0.007 per search. |
-| `SEARCH_PROVIDER` / `PARALLEL_API_KEY` | Optional. `exa` (default) or `parallel` to use Parallel's Search API for research searches. Off by default; tested as a possible replacement (see README). |
+| `PARALLEL_API_KEY` | Optional. Enables "Parallel — deep research" in the search engine dropdown; every web search then uses Parallel's Search API ("advanced" mode) instead of Exa (see README). |
 | `CRAWLER_CONTACT` | A URL or email shown to website owners in the agent's User-Agent. Set it for production. |
+| `RERANK_MODEL` / `OPENAI_API_KEY` / `OPENAI_RERANK_MODEL` | Reranker. Claude model (default `claude-haiku-5-5`); OpenAI key and model (default `gpt-5-mini`) for the fallback, optional. |
 | `HUNTER_API_KEY` / `APOLLO_API_KEY` | Lead lookups. Apollo needs a paid plan. |
 | `SENDER_NAME` / `SENDER_TITLE` / `SENDER_COMPANY` | Signature for outreach messages. |
 | `PRODUCT_DESCRIPTION` / `IDEAL_CUSTOMER` | Optional form defaults. |
@@ -53,9 +54,10 @@ Never commit `.env` or `leads/`; both are git-ignored.
 
 ## How the work is split
 
-- **Free tools:** page reading (our own code; honest name, obeys `robots.txt`, paced per site) and the local ONNX reranker (`models/`, about 280 MB, downloaded once).
+- **Free tools:** page reading (our own code; honest name, obeys `robots.txt`, paced per site).
+- **Reranker (paid, small):** Claude Haiku 5.5 scores passage relevance; OpenAI takes over a failed batch when `OPENAI_API_KEY` is set. Nothing runs locally.
 - **Claude (paid):** only *decides*: which company, which pages, the scores, the plans. It never browses.
-- **Exa (paid):** all web search, through its official API. No search engine is scraped.
+- **Exa or Parallel (paid):** all web search, through official APIs, picked in the dropdown at the top of the page (Exa by default). No search engine is scraped.
 
 ## Files
 
@@ -69,10 +71,10 @@ Never commit `.env` or `leads/`; both are git-ignored.
 | `agent/privacy.py` | GDPR duties for leads: privacy notice on every message, "Delete & don't contact" (erases everywhere, keeps only hashes in `leads/suppressed.json`), daily retention cleanup (`RETENTION_DAYS`). |
 | `agent/roles.py` | Buying roles tab: role-based inference of each lead's buying role (8 roles, primary + secondary), 100-point authority/influence score, confidence capped by public evidence, buying motion (IT Software vs Services), committee map. One Claude call per company. |
 | `agent/registry.py` | Legal entity and owners from GLEIF, the official LEI register (free, no key). Strict matching (no match rather than a wrong one), capped at 10 s, never fails a run. Owners feed the case-study "own group" filter. |
-| `agent/web.py` | Search (Exa API) and polite page reading: honest User-Agent, `robots.txt` (RFC 9309) on every redirect hop, at least 1 s between requests per site, no private IPs, LinkedIn or social sites. |
-| `agent/rerank.py` | Local cross-encoder that keeps the most relevant passages. |
+| `agent/web.py` | Search (Exa, or Parallel for deep research; one choice per request via `use_engine`) and polite page reading: honest User-Agent, `robots.txt` (RFC 9309) on every redirect hop, at least 1 s between requests per site, no private IPs, LinkedIn or social sites. |
+| `agent/rerank.py` | API reranker: Claude Haiku scores passages 0-100 in batches of 40; OpenAI is the fallback per batch. Returns scores, models used and cost. |
 | `agent/discover.py` | ICP "Find companies" (5 picks per call). |
-| `agent/chat.py` | Chat assistant: company search, answers from saved research, optional web search (one Exa search per question). |
+| `agent/chat.py` | Chat assistant: company search, answers from saved research, optional web search (one search per question with the chosen engine). |
 | `agent/profile.py` | "Download my company profile (Word)". Cached in `leads/profiles/`. |
 | `agent/capacity.py` | Buying-capacity estimate from revenue (fixed shares: tech 3–7%, new offering 10–20%). |
 | `agent/export.py` | Excel export. |
@@ -85,7 +87,7 @@ Never commit `.env` or `leads/`; both are git-ignored.
 
 | Action | Cost |
 |---|---|
-| Research, per company | $0.08–0.09 (2 Claude calls + 5 Exa searches) |
+| Research, per company | $0.09–0.10 (2 Claude calls + reranking + 5 web searches) |
 | Same company again within 7 days | Free (reused unless "Research again" is ticked) |
 | Reading the user's website or document | About $0.01 once per run |
 | Growth plan, case study, notes re-score | Each a few cents, only when clicked |
@@ -103,7 +105,7 @@ Each result's `usage` field records the real cost.
 - **Buying capacity** uses the same percentage ranges for every industry. Industry-specific ranges are a possible improvement.
 - **Financials and case studies** are often "Unknown" or absent for small or private companies. This is by design: the agent shows nothing rather than an unverified figure.
 - **Sites that block bots** in `robots.txt` (or whose `robots.txt` errors) are not read; those companies are scored from search snippets, so their scores can be lower.
-- **EU / GDPR:** search queries hold company names, not personal data, but Exa is a US service: sign its data processing agreement. Leads (names, work emails) from Hunter/Apollo are personal data: built in: a privacy notice on every message, "Delete & don't contact" with a hashed do-not-contact list, and automatic deletion after `RETENTION_DAYS` (see README, Leads). Still your company's job: a documented lawful basis (usually a legitimate interest assessment), the privacy policy behind `PRIVACY_POLICY_URL`, and choosing the retention period.
+- **EU / GDPR:** search queries hold company names, not personal data, but Exa and Parallel are US services: sign the data processing agreement of each one you use. Leads (names, work emails) from Hunter/Apollo are personal data: built in: a privacy notice on every message, "Delete & don't contact" with a hashed do-not-contact list, and automatic deletion after `RETENTION_DAYS` (see README, Leads). Still your company's job: a documented lawful basis (usually a legitimate interest assessment), the privacy policy behind `PRIVACY_POLICY_URL`, and choosing the retention period.
 - **On Windows**, the Claude desktop app's sandbox can hide files it writes under AppData. Keep tools inside the project folder.
 
 ## State at handoff

@@ -1,18 +1,20 @@
 """Find companies to research from an ideal-customer description ("SaaS companies in Bengaluru with 50-500 staff").
-Two web searches find list pages ("top SaaS companies in Bengaluru"), one Exa search limited to company websites finds
-the companies themselves, and one Claude call picks the 5 best matches. Every pick must be named in what was found."""
+Two web searches find list pages ("top SaaS companies in Bengaluru"), one search for company websites (Exa's "company"
+category, or a plain Parallel search when Parallel is the chosen engine) finds the companies themselves, and one Claude call picks the 5 best matches. Every pick must be named in what was found."""
 import os
 import re
 
 from .llm import ask_json
 from .pipeline import STR, UNTRUSTED, _gather, _unique_by_url, norm, obj
-from .web import domain_of, exa_search, fetch_page, map_limit, search
+from .web import current_engine, domain_of, exa_search, fetch_page, map_limit, search
 
 PICKS = 5
 PICK_SCHEMA = obj({"companies": {"type": "array", "items": obj({"name": STR, "domain": STR, "why": STR, "source_id": STR})}})
 
 
 async def _exa_companies(icp):
+    if current_engine() == "parallel":  # Parallel has no "company" category: ask for the companies' own websites instead
+        return await search(f"{icp} companies official websites", 15)
     if not os.environ.get("EXA_API_KEY"):
         return {"rows": [], "cost": 0}
     try:

@@ -25,8 +25,8 @@ from agent.people import MAX_PEOPLE, apply_notes, case_study, forget, growth_pla
 from agent.pipeline import LEADS_DIR, run_agent
 from agent.privacy import retention_days, sweep
 from agent.roles import buying_roles
-from agent.rerank import warmup
 from agent.util import to_json
+from agent.web import engine_of, use_engine
 
 PORT = int(os.environ.get("PORT") or 3000)
 PUBLIC = Path(__file__).resolve().parent / "public"
@@ -42,7 +42,6 @@ async def lifespan(_app):
     synced = await asyncio.to_thread(sync_db, LEADS_DIR)
     print(f"Database leads/leads.db: {synced} runs in sync")
     print(f"Account Fit Agent running at http://localhost:{PORT}", flush=True)
-    warmup()  # download/load the reranker in the background
     cleaner = asyncio.create_task(retention_loop())
     yield
     cleaner.cancel()
@@ -101,7 +100,8 @@ async def styles():
 @app.get("/api/config")
 async def config():
     return reply(200, {"product": os.environ.get("PRODUCT_DESCRIPTION", ""), "criteria": os.environ.get("IDEAL_CUSTOMER", ""),
-                       "ready": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_API_KEY")), "people": people_providers(), "max_people": MAX_PEOPLE})
+                       "ready": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_API_KEY")), "people": people_providers(), "max_people": MAX_PEOPLE,
+                       "engines": {"normal": bool(os.environ.get("EXA_API_KEY")), "deep": bool(os.environ.get("PARALLEL_API_KEY"))}})
 
 
 @app.get("/api/latest")
@@ -129,6 +129,7 @@ async def read_json(request, limit=50_000):
     return (body if isinstance(body, dict) else {}), None
 
 
+SEARCHES = {"/api/case-study", "/api/discover", "/api/chat"}  # actions that search the web
 ACTIONS = {"/api/review": review_company, "/api/people": enrich_company, "/api/save-lead": save_lead, "/api/message": rewrite_message, "/api/outreach": mark_outreach, "/api/notes": apply_notes, "/api/case-study": case_study, "/api/growth": growth_plan, "/api/discover": find_companies, "/api/chat": chat, "/api/chat/companies": chat_companies, "/api/forget": forget, "/api/buying-roles": buying_roles}
 
 
@@ -150,6 +151,8 @@ async def action(request: Request):
     if error:
         return error
     try:
+        if request.url.path in SEARCHES and (request.url.path != "/api/chat" or body.get("web")):
+            use_engine(engine_of(body))  # every web search in this request goes to the engine picked in the page
         return reply(200, await ACTIONS[request.url.path](body))
     except Exception as e:  # noqa: BLE001 - any problem goes back to the page as a message
         return reply(400, {"error": str(e)})
@@ -169,7 +172,7 @@ async def export_xlsx(request: Request):
 
 @app.post("/api/profile.docx")
 async def profile_file(request: Request):
-    body, error = await read_json(request, 14_000_000)  # room for a 10 MB document sent as base64
+    body, error = await read_json(request, 42_000_000)  # room for 3 documents of 10 MB each, sent as base64
     if error:
         return error
     try:
@@ -181,7 +184,7 @@ async def profile_file(request: Request):
 
 @app.post("/api/run")
 async def run(request: Request):
-    body, error = await read_json(request, 14_000_000)  # room for a 10 MB deck sent as base64
+    body, error = await read_json(request, 42_000_000)  # room for 3 decks of 10 MB each, sent as base64
     if error:
         return error
     # NDJSON stream: one event per line so the browser can show progress live.

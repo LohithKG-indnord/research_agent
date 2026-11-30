@@ -16,6 +16,14 @@
     <p>Name the companies you're targeting and say what you sell. The agent researches each one and tells you how well it fits, how likely it is to buy, and how your product could help it grow — every claim backed by a quote from the web.</p>
   </section>
 
+  <div class="engine">
+    <label for="search-engine">Search</label>
+    <select id="search-engine">
+      <option value="normal">Normal search — a quick search across the web for each company. Good results for most companies, and the fastest.</option>
+      <option value="deep">Deep search — digs deeper and brings back more detail from every page it finds. The best results, especially for smaller or less-known companies; takes a little longer.</option>
+    </select>
+  </div>
+
   <div class="modes" role="tablist">
     <button type="button" role="tab" data-mode="research" aria-selected="true">Research companies</button>
     <button type="button" role="tab" data-mode="find" aria-selected="false">Find companies (ICP)</button>
@@ -24,7 +32,7 @@
   <section class="panel" id="find" hidden>
     <label class="wide">Ideal customer profile <span>who you want to sell to: industry, location, size, business model</span>
       <textarea id="icp" placeholder="e.g. SaaS companies in Bengaluru with 50–500 employees selling to enterprises"></textarea></label>
-    <p><button type="button" id="find-go">Find 5 companies <b>→</b></button> <span class="mini">three web searches and one Claude call · about $0.05–0.07</span></p>
+    <p><button type="button" id="find-go">Find 5 companies <b>→</b></button></p>
     <div id="find-status" class="mini" aria-live="polite"></div>
     <div id="found" hidden>
       <ul id="found-list"></ul>
@@ -39,10 +47,13 @@
         <textarea name="companies" required autofocus placeholder="Razorpay&#10;Zoho, zoho.com&#10;Swiggy"></textarea></label>
       <label class="wide">Your product <span>what you sell and the problem it solves</span><textarea name="product" id="product" placeholder="e.g. AI voice agent that automates inbound support calls"></textarea></label>
       <label>…or your website <span>optional; the agent reads it to understand what you sell</span><input name="product_url" inputmode="url" placeholder="e.g. yourcompany.com"></label>
-      <label>…or a deck / document <span>optional; about your company or your product — PDF, PowerPoint (PPTX), Word (DOCX) or text, up to 10 MB</span><input type="file" id="product-file" accept=".pdf,.pptx,.docx,.txt,.md"></label>
-      <p class="wide profile-row"><button type="button" class="alt-button" id="profile-go">Download my company profile (Word)</button> <span class="mini">what the agent understood about your company from the product text, website or document above · about $0.01, free if unchanged</span> <span id="profile-status" class="mini" aria-live="polite"></span></p>
+      <div class="upload" role="group" aria-labelledby="upload-title"><span id="upload-title">…or decks / documents</span> <span class="hint">optional; up to 3 files about your company or your product — PDF, PowerPoint (PPTX), Word (DOCX) or text, up to 10 MB each</span>
+        <input type="file" id="product-file" accept=".pdf,.pptx,.docx,.txt,.md" multiple hidden>
+        <span class="file-row"><button type="button" class="alt-button" id="product-file-add">Choose files</button> <span class="mini" id="file-note" aria-live="polite">No files chosen</span></span>
+        <ul class="file-list" id="file-list"></ul></div>
+      <p class="wide profile-row"><button type="button" class="alt-button" id="profile-go">Download my company profile (Word)</button> <span class="mini">what the agent understood about your company from the product text, website or documents above</span> <span id="profile-status" class="mini" aria-live="polite"></span></p>
       <label class="wide">Ideal customer <span>optional</span><textarea name="criteria" id="criteria" placeholder="e.g. B2B or consumer companies with 200–5,000 staff and a large support team, India or US"></textarea></label>
-      <label class="check wide"><input type="checkbox" name="fresh" value="1"> Research again even if a company was researched in the last 7 days <span>(otherwise that research is reused at no cost)</span></label>
+      <label class="check wide"><input type="checkbox" name="fresh" value="1"> Research again even if a company was researched in the last 7 days <span>(otherwise that research is reused)</span></label>
       <button>Research companies <b>→</b></button>
     </form>
     <div id="status" aria-live="polite"></div>
@@ -65,7 +76,7 @@
   <div id="chat-log" class="chat-log" aria-live="polite"></div>
   <form id="chat-form" hidden>
     <div class="chat-input"><textarea id="chat-q" rows="1" placeholder="Ask anything about this company…" aria-label="Your question"></textarea><button id="chat-go" aria-label="Send"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-    <label class="check chat-web"><input type="checkbox" id="chat-web"> Search the web too <span>(about $0.01)</span></label>
+    <label class="check chat-web"><input type="checkbox" id="chat-web"> Search the web too</label>
   </form>
 </aside>
 <script src="/app.js"></script>

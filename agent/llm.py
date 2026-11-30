@@ -29,8 +29,9 @@ def _usage(u, name=None):
     return {"input_tokens": input_tokens, "output_tokens": u["output_tokens"], "usd": usd}
 
 
-async def ask_json(system, prompt, schema, effort="medium", max_tokens=16000):
-    """Returns {"data", "usage"}; usage["usd"] is None for a model without a listed price."""
+async def ask_json(system, prompt, schema, effort="medium", max_tokens=16000, model_name=None):
+    """Returns {"data", "usage"}; usage["usd"] is None for a model without a listed price. model_name overrides CLAUDE_MODEL."""
+    name = model_name or model()
     global _client
     key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_API_KEY")
     if not key:
@@ -43,16 +44,16 @@ async def ask_json(system, prompt, schema, effort="medium", max_tokens=16000):
             text_system = system if strict else f"{system}\n\nReply with only one JSON object that matches this JSON schema, no other text:\n{json.dumps(schema)}"
             # The instructions are the same for every company: cached, later calls in the next few minutes read them at a tenth of the price.
             cached = [{"type": "text", "text": text_system, "cache_control": {"type": "ephemeral"}}]
-            async with _client.messages.stream(model=model(), max_tokens=max_tokens, system=cached, messages=[{"role": "user", "content": prompt}],
+            async with _client.messages.stream(model=name, max_tokens=max_tokens, system=cached, messages=[{"role": "user", "content": prompt}],
                                                output_config={"effort": effort, **fmt}) as stream:
                 return (await stream.get_final_message()).model_dump(mode="json")
         return go
 
     def meta(raw):
-        u = _usage(raw["usage"])
+        u = _usage(raw["usage"], name)
         return {"input_tokens": u["input_tokens"], "output_tokens": u["output_tokens"], "cost": u["usd"]}
 
-    request = {"model": model(), "system": system, "prompt": prompt}
+    request = {"model": name, "system": system, "prompt": prompt}
     key_ = json.dumps(schema, sort_keys=True)
     msg = None
     if key_ not in _too_large:
@@ -73,7 +74,7 @@ async def ask_json(system, prompt, schema, effort="medium", max_tokens=16000):
         if msg.get("stop_reason") == "refusal":
             raise RuntimeError("The model declined this request.")
         if msg.get("stop_reason") == "max_tokens":
-            raise RuntimeError("The model ran out of output tokens.")
+            raise RuntimeError("The answer was cut off before it finished. Try again.")
         text = "".join(b.get("text", "") for b in msg["content"] if b.get("type") == "text")
         try:
             data = _json_in(text)
@@ -82,7 +83,7 @@ async def ask_json(system, prompt, schema, effort="medium", max_tokens=16000):
             if attempt == 2 or key_ not in _too_large:
                 raise RuntimeError("The model's reply wasn't valid JSON.") from None
             msg = None  # without strict mode a reply can rarely be malformed: ask once more
-    return {"data": conform(data, schema), "usage": _usage(usage or msg["usage"])}
+    return {"data": conform(data, schema), "usage": _usage(usage or msg["usage"], name)}
 
 
 _too_large = set()  # schemas the API refused to enforce in this process

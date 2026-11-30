@@ -20,7 +20,7 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY"):
+    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY", "PARALLEL_API_KEY", "SEARCH_PROVIDER"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(web, "_robots", {})
     monkeypatch.setattr(web, "_next", {})
@@ -648,6 +648,10 @@ def test_the_case_study_runs_on_demand_and_keeps_only_proven_companies(monkeypat
     monkeypatch.setattr(pipeline, "search", fake_search)
     monkeypatch.setattr(pipeline, "fetch_page", fake_fetch)
     monkeypatch.setattr(pipeline, "ask_json", fake_ask)
+
+    async def fake_rerank(query, docs):
+        return {"scores": [0.5] * len(docs), "method": "test", "usd": 0}
+    monkeypatch.setattr(pipeline, "rerank", fake_rerank)
     got = run(people.case_study({"run_id": run_id, "company_id": "c1"}, tmp_path))
     assert got["case_study"]["name"] == "Nuvama Wealth" and got["similar_companies"] == ["Nuvama Wealth"]
     assert got["case_study"]["implemented"] == ["Opened UHNI offices in 3 cities", "Moved client reporting to a digital platform"]
@@ -736,6 +740,7 @@ def test_recent_research_is_reused_only_for_the_same_product_and_version(tmp_pat
     assert recent_research({"name": "Zoho Books", "website": "zoho.com"}, inp, tmp_path)["name"] == "Zoho Corporation"  # matched by domain
     assert recent_research({"name": "zoho", "website": ""}, {"product": "Other product", "criteria": ""}, tmp_path) is None
     assert recent_research({"name": "Swiggy", "website": ""}, inp, tmp_path) is None
+    assert recent_research({"name": "zoho", "website": ""}, {**inp, "deep": True}, tmp_path) is None  # a deep search never reuses a normal one
     write(tmp_path / f"{run_id}.json", {**old, "run": {**old["run"], "prompt_version": "named-v1"}})
     assert recent_research({"name": "zoho", "website": ""}, inp, tmp_path) is None
 
@@ -1026,19 +1031,126 @@ def test_buying_roles_are_inferred_hypotheses_with_capped_confidence_and_are_era
         run(roles.buying_roles(ask, tmp_path))
 
 
-def test_search_can_use_parallels_official_api_instead_of_exa(monkeypatch):
+def test_deep_search_uses_parallels_advanced_mode_and_normal_search_uses_exa(monkeypatch):
     sent = {}
 
     def handler(method, url, body):
         sent["url"], sent["body"] = url, body
+        if "exa.ai" in url:
+            return httpx.Response(200, json={"results": [], "costDollars": {"total": 0.007}})
         return httpx.Response(200, json={"search_id": "s1", "session_id": "x", "usage": [{"name": "sku_search", "count": 1}], "results": [
             {"url": "https://acme.com/about", "title": "About Acme", "publish_date": "2026-01-02", "excerpts": ["Acme makes", "widgets"]},
             {"url": "https://www.linkedin.com/company/acme", "title": "Acme | LinkedIn", "excerpts": ["x"]}]})
     fake_http(monkeypatch, handler)
-    monkeypatch.setenv("SEARCH_PROVIDER", "parallel")
-    assert run(search("q", 5))["provider"] == "none"  # no key: nothing searched
+    monkeypatch.setenv("EXA_API_KEY", "e")
+    run(search("acme news", 5, "Acme"))
+    assert sent["url"] == "https://api.exa.ai/search"  # normal search: Exa, even with a Parallel key set below
+    assert run(search("q", 5, deep=True))["provider"] == "none"  # deep search without a Parallel key: nothing searched
     monkeypatch.setenv("PARALLEL_API_KEY", "k")
-    r = run(search("acme news", 5, "Acme"))
-    assert sent["url"] == "https://api.parallel.ai/v1/search" and sent["body"]["search_queries"] == ["acme news"] and sent["body"]["mode"] == "basic"
+    run(search("acme news", 5, "Acme"))
+    assert sent["url"] == "https://api.exa.ai/search"
+    r = run(search("acme news", 5, "Acme", deep=True))
+    assert sent["url"] == "https://api.parallel.ai/v1/search" and sent["body"]["search_queries"] == ["acme news"] and sent["body"]["mode"] == "advanced"
     assert sent["body"]["advanced_settings"] == {"max_results": 5}
     assert r == {"rows": [{"title": "About Acme", "url": "https://acme.com/about", "snippet": "Acme makes widgets", "date": "2026-01-02"}], "provider": "parallel", "cost": 0.005}
+
+
+def test_the_reranker_asks_claude_in_batches_and_keeps_the_passage_order(monkeypatch):
+    from agent import rerank
+    seen = []
+
+    async def fake_ask(system, prompt, schema, effort="medium", max_tokens=16000, model_name=None):
+        seen.append((model_name, effort, prompt))
+        n = prompt.count("\n[")
+        # Scores in reverse order, one id out of range and one passage left out: order is kept, the gaps score 0.
+        rows = [{"id": i, "score": 10 * i} for i in reversed(range(n)) if i != 1] + [{"id": 99, "score": 100}]
+        return {"data": {"scores": rows}, "usage": {"usd": 0.001}}
+    monkeypatch.setattr(rerank, "ask_json", fake_ask)
+    monkeypatch.setattr(rerank, "BATCH", 3)
+    got = run(rerank.rerank("revenue", ["a", "b", "c", "d"]))
+    assert got["scores"] == [0, 0, 0.2, 0] and got["method"] == "claude-haiku-5-5" and got["usd"] == 0.002
+    assert len(seen) == 2 and all(m == "claude-haiku-5-5" and e == "low" for m, e, _ in seen)
+    assert "[0] a" in seen[0][2] and "[0] d" in seen[1][2]
+    assert run(rerank.rerank("q", [])) == {"scores": [], "method": "none", "usd": 0}
+
+
+def test_openai_scores_a_batch_only_when_claude_fails_and_its_key_is_set(monkeypatch):
+    from agent import rerank
+
+    async def broken_claude(*args, **kwargs):
+        raise RuntimeError("overloaded")
+    monkeypatch.setattr(rerank, "ask_json", broken_claude)
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        run(rerank.rerank("q", ["a", "b"]))  # no OpenAI key: the failure says how to add a fallback
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    bodies = []
+
+    def handler(method, url, body):
+        bodies.append(body)
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"scores": [{"id": 0, "score": 30}, {"id": 1, "score": 90}]})}}],
+                                         "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})
+    urls = fake_http(monkeypatch, handler)
+    got = run(rerank.rerank("q", ["a", "b"]))
+    assert urls == ["https://api.openai.com/v1/chat/completions"] and bodies[0]["model"] == "gpt-5-mini"
+    assert bodies[0]["response_format"]["json_schema"]["strict"] is True
+    assert got["scores"] == [0.3, 0.9] and got["method"] == "gpt-5-mini" and abs(got["usd"] - 0.00045) < 1e-9
+
+    fake_http(monkeypatch, lambda m, url, b: httpx.Response(500, text="down"))
+    with pytest.raises(RuntimeError, match="Claude: overloaded; OpenAI: OpenAI returned 500"):
+        run(rerank.rerank("q", ["a", "b"]))
+
+
+def test_up_to_three_product_files_are_read_together_and_a_fourth_is_refused(monkeypatch):
+    import base64
+    from agent import pipeline
+    b64 = lambda text: base64.b64encode(text.encode()).decode()
+    files = [{"name": f"deck{i}.txt", "data": b64(f"Deck {i}: VoiceBot answers support calls for banks and retailers. " * 4)} for i in (1, 2, 3)]
+    assert pipeline.uploads_of({"product_files": files}) == files
+    assert pipeline.uploads_of({"product_file": files[0]}) == [files[0]]  # the older single-file form still works
+    assert pipeline.uploads_of({"product_files": [None, {"name": "x"}]}) == []
+    with pytest.raises(ValueError, match="up to 3 files"):
+        pipeline.uploads_of({"product_files": files + [files[0]]})
+
+    seen = {}
+
+    async def fake_ask(system, prompt, schema, **_):
+        seen["prompt"] = prompt
+        return {"data": {"usable": True, "problem": "", "product": "VoiceBot", "category": "AI voice agent"}, "usage": {"usd": 0.001}}
+    monkeypatch.setattr(pipeline, "ask_json", fake_ask)
+    run(pipeline.describe_product("", "", files))
+    assert all(f"File deck{i}.txt" in seen["prompt"] and f"Deck {i}:" in seen["prompt"] for i in (1, 2, 3))
+    with pytest.raises(ValueError, match="^deck2.txt has almost no readable text"):  # with several files, the error names the file
+        run(pipeline.describe_product("", "", [files[0], {"name": "deck2.txt", "data": b64("Hi")}]))
+
+
+def test_one_search_engine_choice_covers_every_search_in_a_request(monkeypatch):
+    import contextvars
+    from agent import discover
+    # The page sends "normal" or "deep"; it never names the providers.
+    assert [web.engine_of(b) for b in ({}, {"search": "deep"}, {"search": "normal"}, {"search": "Parallel"}, {"deep": "1"}, {"search": "normal", "deep": "1"})] == ["exa", "parallel", "exa", "parallel", "parallel", "exa"]
+    with pytest.raises(ValueError, match="^Deep search isn't set up yet"):
+        contextvars.copy_context().run(web.use_engine, "parallel")  # Parallel without its key: a clear error
+    contextvars.copy_context().run(web.use_engine, "exa")  # Exa without a key is allowed (research from given websites)
+
+    urls = []
+
+    def handler(method, url, body):
+        urls.append((url, (body or {}).get("category")))
+        if "exa.ai" in url:
+            return httpx.Response(200, json={"results": [], "costDollars": {"total": 0.007}})
+        return httpx.Response(200, json={"usage": [{"name": "sku_search", "count": 1}], "results": []})
+    fake_http(monkeypatch, handler)
+    monkeypatch.setenv("EXA_API_KEY", "e")
+    monkeypatch.setenv("PARALLEL_API_KEY", "p")
+
+    async def find(engine):
+        web.use_engine(engine)  # what the server does for each request
+        urls.clear()
+        await discover.find_companies({"icp": "SaaS companies in Bengaluru"})
+        return urls
+    exa = run(find("exa"))
+    assert len(exa) == 3 and all("exa.ai" in u for u, _ in exa) and ("https://api.exa.ai/search", "company") in exa
+    par = run(find("parallel"))
+    assert len(par) == 3 and all(u == "https://api.parallel.ai/v1/search" for u, _ in par)  # no Exa call at all
+    assert web.current_engine() == "exa"  # the choice stays inside its own request

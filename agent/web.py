@@ -1,5 +1,6 @@
 """Web access: search (Exa's official API) and polite page reading (honest name, robots.txt obeyed, paced per site)."""
 import asyncio
+import contextvars
 import ipaddress
 import os
 import re
@@ -167,21 +168,23 @@ async def exa_search(query, max_results, category=None):
     }
 
 
-PARALLEL_MODE = "basic"  # $5 per 1,000 searches; the only mode Parallel's EU endpoint (eu.parallel.ai) supports
+PARALLEL_MODE = "advanced"  # deep search: Parallel's more thorough mode, $5 per 1,000 searches (main endpoint; its EU endpoint has only "basic")
 PARALLEL_PRICE = {"turbo": 0.001, "fast": 0.001, "basic": 0.005, "advanced": 0.005}
 
 
-async def parallel_search(query, max_results):
+async def parallel_search(query, max_results, mode=None):
     """Parallel's official Search API (POST /v1/search), mapped to the same rows as exa_search."""
+    mode = mode or PARALLEL_MODE
+
     async def go():
         res = await http("POST", "https://api.parallel.ai/v1/search", headers={"Content-Type": "application/json", "x-api-key": os.environ.get("PARALLEL_API_KEY", "")},
-                         json_body={"search_queries": [query], "mode": PARALLEL_MODE, "max_chars_total": 1200 * max_results,
-                                    "advanced_settings": {"max_results": max_results}}, timeout=30)
+                         json_body={"search_queries": [query], "mode": mode, "max_chars_total": 1200 * max_results,
+                                    "advanced_settings": {"max_results": max_results}}, timeout=60)
         if not res.is_success:
             raise RuntimeError(f"Parallel returned {res.status_code}")
         return res.json()
-    cost = lambda raw: PARALLEL_PRICE[PARALLEL_MODE] * sum(u.get("count") or 0 for u in raw.get("usage") or [] if u.get("name") == "sku_search")
-    data = await recorded("parallel", "search", {"query": query, "max": max_results}, go, lambda raw: {"cost": cost(raw)})
+    cost = lambda raw: PARALLEL_PRICE[mode] * sum(u.get("count") or 0 for u in raw.get("usage") or [] if u.get("name") == "sku_search")
+    data = await recorded("parallel", "search", {"query": query, "max": max_results, "mode": mode}, go, lambda raw: {"cost": cost(raw)})
     return {
         "rows": [{"title": r.get("title") or "", "url": r.get("url"), "snippet": " ".join(r.get("excerpts") or []), "date": r.get("publish_date") or ""} for r in data.get("results") or []],
         "cost": cost(data),
@@ -192,12 +195,37 @@ def _plain(s):
     return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
 
 
-async def search(query, max_results=8, about=""):
-    """Web search through Exa's official, keyed API (its own index, licensed for automated use; no search engine is
-    scraped). Results that mention `about` (the company) come first. No key or an Exa error -> no rows; callers handle that."""
-    provider = (os.environ.get("SEARCH_PROVIDER") or "exa").strip().lower()
-    engine, key = {"parallel": (parallel_search, "PARALLEL_API_KEY")}.get(provider, (exa_search, "EXA_API_KEY"))
-    provider = "parallel" if engine is parallel_search else "exa"
+ENGINES = {"exa": "EXA_API_KEY", "parallel": "PARALLEL_API_KEY"}
+# The search engine the user picked in the page's dropdown, set per request by the server: every search in that request
+# (research, ICP, case study, chat) goes to it. Tasks started inside the request inherit it.
+_engine = contextvars.ContextVar("search_engine", default="exa")
+
+
+def engine_of(body):
+    """"exa" (the page's "Normal search") or "parallel" ("Deep search") from a request body; the older "deep" flag means parallel."""
+    choice = str((body or {}).get("search") or "").strip().lower()
+    return "parallel" if choice in ("deep", "parallel") or (not choice and (body or {}).get("deep")) else "exa"
+
+
+def use_engine(name):
+    """Make `name` the search engine for the rest of this request. Picking Parallel without its key is a clear error; Exa
+    without a key keeps the old behaviour (no search rows, a company is researched from the website the user gives)."""
+    if name == "parallel" and not os.environ.get(ENGINES[name]):
+        warn(f"Deep search needs {ENGINES[name]} in .env.")  # the key name goes to the server console, not the page
+        raise ValueError("Deep search isn't set up yet (its key is missing in .env). Pick Normal search, or add the key and restart the server.")
+    _engine.set(name)
+
+
+def current_engine():
+    return _engine.get()
+
+
+async def search(query, max_results=8, about="", deep=None):
+    """Web search through official, keyed APIs (no search engine is scraped): Exa for normal search, Parallel in its
+    "advanced" mode for deep research. deep=None follows the engine picked for this request. Results that mention `about`
+    (the company) come first. No key or a provider error -> no rows; callers handle that."""
+    deep = current_engine() == "parallel" if deep is None else deep
+    engine, key, provider = (parallel_search, "PARALLEL_API_KEY", "parallel") if deep else (exa_search, "EXA_API_KEY", "exa")
     if not os.environ.get(key):
         warn(f"Web search is off: set {key} in .env")
         return {"rows": [], "provider": "none", "cost": 0}
