@@ -31,7 +31,7 @@ def fake_http(monkeypatch, handler):
     """Replace every outside HTTP call; `handler(method, url, body)` returns an httpx.Response. Returns the list of URLs called."""
     calls = []
 
-    async def http(method, url, *, headers=None, json_body=None, content=None, timeout=20):
+    async def http(method, url, *, headers=None, json_body=None, content=None, timeout=20, **_):
         calls.append(url)
         return handler(method, url, json_body if json_body is not None else (json.loads(content) if content else None))
     monkeypatch.setattr(web, "http", http)
@@ -1170,3 +1170,44 @@ def test_a_removed_company_stays_removed_after_a_reload_and_can_be_restored(tmp_
     assert "hidden" not in json.loads((tmp_path / f"{run_id}.json").read_text(encoding="utf-8"))["companies"][0]
     with pytest.raises(ValueError, match="Unknown company"):
         run(hide_company({"run_id": run_id, "company_id": "nope"}, tmp_path))
+
+
+def test_the_page_reader_stays_fast_on_broken_html_and_reads_normal_pages():
+    import time
+    broken = ["<script>" * 50_000, "<meta a" * 50_000, "<a b" * 50_000, "<!--" * 50_000, ("<a " + "a" * 3990 + ">") * 250, '<a href="x' * 50_000]
+    for html in broken:
+        started = time.time()
+        web.parse_page(html, "https://acme.com/", 6000)
+        assert time.time() - started < 2, html[:20]
+    page = web.parse_page("""<title>Acme &amp; Co</title><meta name="description" content="We build &quot;tools&quot;"><script>x("<a href='/evil'>")</script>
+        <!-- note --><p>Hello <b>world</b> &lt;3</p><a href="/about#team">About</a><a href='https://acme.com/news'>News</a><a href="https://other.com/x">x</a>
+        <a data-href="/no">y</a><noscript>js</noscript><SCRIPT>bad()</SCRIPT><p>End</p>""", "https://acme.com/", 6000)
+    assert page["title"] == "Acme & Co" and page["description"] == 'We build "tools"'
+    assert page["links"] == ["https://acme.com/about", "https://acme.com/news"]
+    assert "Hello world <3" in page["text"] and "End" in page["text"] and not any(w in page["text"] for w in ("evil", "bad()", "note", "js"))
+
+
+def test_page_requests_are_pinned_to_the_checked_address_and_size_capped(monkeypatch):
+    seen = []
+
+    async def http(method, url, **kw):
+        seen.append(kw)
+        return httpx.Response(200, text="ok")
+    monkeypatch.setattr(web, "http", http)
+    assert run(web.safe_fetch("https://1.1.1.1/"))
+    assert seen[0]["pin"] == "1.1.1.1" and seen[0]["max_bytes"] == web.MAX_PAGE_BYTES
+
+
+def test_server_sends_security_headers_and_answers_only_its_own_host_names(monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+    local = TestClient(server.app, base_url="http://localhost:3000")
+    res = local.get("/api/health")
+    assert res.status_code == 200 and res.json() == {"ok": True}
+    assert "frame-ancestors 'none'" in res.headers["content-security-policy"] and res.headers["x-frame-options"] == "DENY"
+    assert res.headers["x-content-type-options"] == "nosniff" and res.headers["referrer-policy"] == "no-referrer"
+    assert TestClient(server.app, base_url="http://evil.com").get("/api/health").status_code == 403
+    monkeypatch.setattr(server, "HOSTS", server.HOSTS | {"research.internal"})
+    assert TestClient(server.app, base_url="http://research.internal").get("/api/health").status_code == 200
+    big = local.post("/api/hide", content=b"{}", headers={"Content-Type": "application/json", "Content-Length": "999999999"})
+    assert big.status_code == 413

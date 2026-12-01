@@ -126,7 +126,8 @@ Each result records tokens, searches and cost under `usage`.
 - Page fetches skip LinkedIn, other social networks and private network addresses, on every redirect.
 - Page and document content is treated as data, never as instructions.
 - Only public pages are read; nothing behind a login, and `robots.txt` is obeyed (see Reading websites).
-- The server only accepts requests from this computer.
+- The server only accepts requests from this computer, plus any host names listed in `ALLOWED_HOSTS` (for example the platform's internal name for this service).
+- No other website may show the page inside a frame unless its address is in `FRAME_ANCESTORS`. Every response also carries a strict content security policy.
 - Search queries (company names and short topics, no personal data) go to Exa or Parallel, both US services. Sign the data processing agreement of each one you use and check its terms before production use.
 
 ## Leads

@@ -50,6 +50,8 @@ python server.py         # http://localhost:3000 (set PORT=3001 if 3000 is taken
 | `PRODUCT_DESCRIPTION` / `IDEAL_CUSTOMER` | Optional form defaults. |
 | `PRIVACY_POLICY_URL` | Your privacy policy, linked in the notice at the end of every outreach message. Set it before sending anything. |
 | `RETENTION_DAYS` | Days before leads are deleted automatically (default 365, minimum 30). |
+| `ALLOWED_HOSTS` | Host names the server answers to besides `localhost`, comma-separated. Set it to the platform's internal name for this service. |
+| `FRAME_ANCESTORS` | Web addresses allowed to show the page inside a frame. Empty: framing is blocked. Set it only if the platform embeds the page. |
 
 Never commit `.env` or `leads/`; both are git-ignored.
 
@@ -64,7 +66,7 @@ Never commit `.env` or `leads/`; both are git-ignored.
 
 | File | What it does |
 |---|---|
-| `server.py` | FastAPI app. Serves `public/` and the `/api/*` routes, and accepts requests from localhost only. `/api/run` streams progress as NDJSON. |
+| `server.py` | FastAPI app. Serves `public/` and the `/api/*` routes, and accepts requests only for localhost and the host names in `ALLOWED_HOSTS`. Sends security headers on every response. `/api/run` streams progress as NDJSON; `/api/health` reports that the service is up. |
 | `cli.py` | Command-line run. |
 | `agent/pipeline.py` | Main research run: identify → read pages → rerank → score → verify quotes and financials. Also reads uploaded files (`file_text`), the user's website (`product_material`), 7-day reuse (`recent_research`), the case study and `PROMPT_VERSION`. |
 | `agent/people.py` | Accept/reject, lead lookup (Hunter/Apollo, seniority filter), outreach messages, notes re-scoring, growth plan. |

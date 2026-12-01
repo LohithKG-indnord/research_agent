@@ -32,6 +32,16 @@ from agent.web import engine_of, use_engine
 PORT = int(os.environ.get("PORT") or 3000)
 PUBLIC = Path(__file__).resolve().parent / "public"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/styles.css": ("styles.css", "text/css")}
+# Host names this server answers to. Inside the platform, set ALLOWED_HOSTS to its internal host name(s), comma-separated.
+HOSTS = {"localhost", "127.0.0.1", *(h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip())}
+# Who may show this page in a frame: nobody by default; FRAME_ANCESTORS lists the platform's origin(s) when it is embedded.
+FRAME_ANCESTORS = os.environ.get("FRAME_ANCESTORS", "").strip() or "'none'"
+# The PDF report's one inline script (window.print on load) is allowed by its hash; nothing else inline runs.
+CSP = ("default-src 'self'; script-src 'self' 'sha256-W1wZHabYxelUn4otPMd8xQZM9849Adys575EL+fD6Vw='; "
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+       f"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors {FRAME_ANCESTORS}")
+HEADERS = {"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+           **({"X-Frame-Options": "DENY"} if FRAME_ANCESTORS == "'none'" else {})}
 
 
 def reply(status, body):
@@ -67,9 +77,10 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     # Results hold people's contact details and runs cost money, so other websites must not reach this server through the browser.
-    if not re.match(r"^(localhost|127\.0\.0\.1)(:\d+)?$", request.headers.get("host", "")):
-        return reply(403, {"error": "Forbidden"})
-    return await call_next(request)
+    host = re.sub(r":\d+$", "", request.headers.get("host", "").lower())
+    response = reply(403, {"error": "Forbidden"}) if host not in HOSTS else await call_next(request)
+    response.headers.update(HEADERS)
+    return response
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -98,6 +109,11 @@ async def styles():
     return asset("/styles.css")
 
 
+@app.get("/api/health")
+async def health():
+    return reply(200, {"ok": True})
+
+
 @app.get("/api/config")
 async def config():
     return reply(200, {"product": os.environ.get("PRODUCT_DESCRIPTION", ""), "criteria": os.environ.get("IDEAL_CUSTOMER", ""),
@@ -120,6 +136,9 @@ async def read_json(request, limit=50_000):
     """The request's JSON object, or an error response."""
     if not re.match(r"^application/json\b", request.headers.get("content-type", "")):
         return None, reply(415, {"error": "Send JSON."})
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit * 4:  # refused before reading: a UTF-8 character is at most 4 bytes
+        return None, reply(413, {"error": "Too large."})
     raw = await request.body()
     if len(raw.decode("utf-8", "replace")) > limit:
         return None, reply(413, {"error": "Too large."})

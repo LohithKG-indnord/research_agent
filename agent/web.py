@@ -1,5 +1,6 @@
 """Web access: search (Exa's official API) and polite page reading (honest name, robots.txt obeyed, paced per site)."""
 import asyncio
+import html as html_lib
 import contextvars
 import ipaddress
 import os
@@ -27,29 +28,30 @@ def warn(message):
     print(message, file=sys.stderr)
 
 
-async def http(method, url, *, headers=None, json_body=None, content=None, timeout=20):
-    """Every outside HTTP call goes through here (tests replace it). Redirects are never followed automatically."""
+async def http(method, url, *, headers=None, json_body=None, content=None, timeout=20, max_bytes=None, pin=None):
+    """Every outside HTTP call goes through here (tests replace it). Redirects are never followed automatically.
+    pin: connect to this already-checked IP; the name still goes in Host and TLS (SNI and certificate check), so DNS
+    can't point somewhere else between the check and the connection (DNS rebinding).
+    max_bytes: stop reading the (decompressed) body there, so a huge or endless page can't fill memory."""
+    extensions = {}
+    if pin:
+        parts = urlsplit(url)
+        headers = {**(headers or {}), "Host": parts.netloc.rsplit("@", 1)[-1]}
+        if parts.scheme == "https":
+            extensions["sni_hostname"] = parts.hostname
+        host = f"[{pin}]" if ":" in pin else pin
+        url = urlunsplit((parts.scheme, host + (f":{parts.port}" if parts.port else ""), parts.path, parts.query, ""))
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        return await client.request(method, url, headers=headers, json=json_body, content=content)
-
-
-ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'", "nbsp": " ", "#39": "'"}
-
-
-def decode(s):
-    def one(m):
-        e = m.group(1)
-        if e[0] == "#":
-            try:
-                return chr(int(e[2:], 16) if e[1:2].lower() == "x" else int(e[1:]))
-            except (ValueError, OverflowError):
-                return m.group(0)
-        return ENTITIES.get(e.lower(), m.group(0))
-    return re.sub(r"&(#x?[0-9a-f]+|\w+);", one, str(s or ""), flags=re.I)
-
-
-def strip(s):
-    return re.sub(r"\s+", " ", decode(re.sub(r"<[^>]+>", " ", str(s or "")))).strip()
+        if max_bytes is None:
+            return await client.request(method, url, headers=headers, json=json_body, content=content, extensions=extensions)
+        async with client.stream(method, url, headers=headers, json=json_body, content=content, extensions=extensions) as res:
+            body = bytearray()
+            async for chunk in res.aiter_bytes():
+                body += chunk
+                if len(body) >= max_bytes:
+                    break
+            kept = [(k, v) for k, v in res.headers.multi_items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+            return httpx.Response(res.status_code, headers=kept, content=bytes(body[:max_bytes]), request=res.request)
 
 
 def _host(url):
@@ -83,7 +85,8 @@ def fetchable(url):
     return scheme in ("http", "https") and bool(host) and not BLOCKED_HOST.search(host)
 
 
-PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+                                                   "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4", "::/127", "fc00::/7", "fe80::/10", "ff00::/8", "64:ff9b::/96", "2002::/16")]
 
 
 def is_private(ip):
@@ -128,11 +131,10 @@ async def safe_fetch(url, headers=None, timeout=20, polite=False):
     """Follow redirects by hand so every hop passes the host rules, not only the first URL.
     polite: every hop must also be allowed by its site's robots.txt, and is paced per site (page reads use this)."""
     for _ in range(6):
-        # shortcut: the request resolves DNS again after this check; pin the IP if the agent runs inside a sensitive network.
         if not fetchable(url):
             return None
         infos = await asyncio.get_running_loop().getaddrinfo(urlsplit(url).hostname, None)
-        if any(is_private(info[4][0]) for info in infos):
+        if not infos or any(is_private(info[4][0]) for info in infos):
             return None
         if polite:
             rules = await robots_for(url)
@@ -140,7 +142,7 @@ async def safe_fetch(url, headers=None, timeout=20, polite=False):
             if not rules or not rules.can_fetch(BOT, url) or delay > MAX_DELAY:
                 return None
             await pace(_host(url), delay)
-        res = await http("GET", url, headers=headers, timeout=timeout)
+        res = await http("GET", url, headers=headers, timeout=timeout, max_bytes=MAX_PAGE_BYTES, pin=infos[0][4][0])
         location = res.headers.get("location") if 300 <= res.status_code < 400 else None
         if not location:
             return res, url
@@ -241,6 +243,87 @@ async def search(query, max_results=8, about="", deep=None):
 
 
 PAGE_DEADLINE = 25  # seconds for one page, retries included: one stalled site must not hold up a whole run
+MAX_PAGE_BYTES = 2_000_000  # a page is read up to this size; the rest is never downloaded
+MAX_PARSE_CHARS = 1_000_000
+SKIP_TAGS = {"script", "style", "noscript", "svg", "template", "iframe"}
+MAX_TAG_CHARS = 4000  # attributes are read only from tags up to this long
+# Only the attributes the reader uses, each starting right after a space: one pass over the tag.
+ATTR = re.compile(r"""(?:^|(?<=\s))(href|name|property|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.I)
+TAG_NAME = re.compile(r"/?([a-zA-Z][-\w:]*)")
+
+
+def _attrs(tag_text):
+    if len(tag_text) > MAX_TAG_CHARS:
+        return {}
+    return {m.group(1).lower(): html_lib.unescape(next(g for g in m.groups()[1:] if g is not None)) for m in ATTR.finditer(tag_text)}
+
+
+def _squash(s):
+    return " ".join(s.split())
+
+
+def parse_page(html, final_url, max_chars):
+    """Readable text, title, description and same-site links of a page. Each step moves forward through the page, so the
+    time grows with its length and nothing is read twice. Runs in a worker thread, so other requests are never held up."""
+    html = html[:MAX_PARSE_CHARS]
+    lower = html.lower()
+    text, hrefs, meta, title = [], [], {}, ""
+    i, n = 0, len(html)
+    while i < n:
+        j = html.find("<", i)
+        if j == -1:
+            text.append(html[i:])
+            break
+        text.append(html[i:j])
+        if html.startswith("<!--", j):
+            k = html.find("-->", j + 4)
+            i = n if k == -1 else k + 3
+            continue
+        k = html.find(">", j + 1)
+        if k == -1:
+            text.append(html[j:])  # a lone "<" is text
+            break
+        tag_text = html[j + 1:k]
+        m = TAG_NAME.match(tag_text)
+        i = k + 1
+        if not m:
+            text.append(html[j:i])  # "<3", "< b": text, not a tag
+            continue
+        name, closing = m.group(1).lower(), tag_text.startswith("/")
+        text.append(" ")
+        if closing:
+            continue
+        if name in SKIP_TAGS and not tag_text.rstrip().endswith("/"):
+            end = lower.find(f"</{name}", i)
+            i = n if end == -1 else lower.find(">", end) + 1 or n
+        elif name == "title" and not title:
+            end = lower.find("</title", i)
+            title = html_lib.unescape(html[i:end if end != -1 else n])
+            text.append(title)
+            i = n if end == -1 else lower.find(">", end) + 1 or n
+        elif name == "meta":
+            a = _attrs(tag_text)
+            key = (a.get("name") or a.get("property") or "").lower()
+            if key in ("description", "og:description") and a.get("content"):
+                meta.setdefault(key, a["content"])
+        elif name == "a":
+            href = _attrs(tag_text).get("href")
+            if href:
+                hrefs.append(href)
+    links = []
+    for href in hrefs:
+        href = href.split("#")[0].strip()
+        if not href:
+            continue
+        try:
+            link = _href(urljoin(final_url, href))
+        except ValueError:
+            continue
+        if link and domain_of(link) == domain_of(final_url) and link not in links:
+            links.append(link)
+    body = html_lib.unescape("".join(text))
+    return {"url": final_url, "title": _squash(title), "description": _squash(meta.get("description") or meta.get("og:description") or ""),
+            "text": _squash(body)[:max_chars], "links": links}
 
 
 async def fetch_page(url, max_chars=6000):
@@ -281,23 +364,7 @@ async def fetch_once(url, max_chars):
             return "retry"
         if not res.is_success or not re.search(r"text/html|xhtml", res.headers.get("content-type", ""), re.I):
             return None
-        html = res.content.decode("utf-8", "replace")[:1_500_000]
-
-        def meta(name):
-            m = re.search(rf"<meta[^>]+(?:name|property)=[\"']{name}[\"'][^>]*content=[\"']([^\"']*)", html, re.I)
-            return strip(m.group(1)) if m else ""
-
-        body = re.sub(r"<!--[\s\S]*?-->", " ", re.sub(r"<(script|style|noscript|svg|template|iframe)[\s\S]*?</\1>", " ", html, flags=re.I))
-        links = []
-        for m in re.finditer(r"<a[^>]+href=[\"']([^\"'#]+)[\"']", body, re.I):
-            try:
-                link = _href(urljoin(final_url, decode(m.group(1))))
-            except ValueError:
-                continue
-            if link and domain_of(link) == domain_of(final_url) and link not in links:
-                links.append(link)
-        title = re.search(r"<title[^>]*>([\s\S]*?)</title>", html, re.I)
-        return {"url": final_url, "title": strip(title.group(1)) if title else "", "description": meta("description") or meta("og:description"), "text": strip(body)[:max_chars], "links": links}
+        return await asyncio.to_thread(parse_page, res.content.decode("utf-8", "replace"), final_url, max_chars)
     except Exception:  # noqa: BLE001 - any network problem is worth another try
         return "retry"
 
