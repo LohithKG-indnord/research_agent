@@ -18,10 +18,11 @@ from agent.capacity import buying_capacity
 from agent.chat import chat, chat_companies
 from agent.db import sync_db
 from agent.discover import find_companies
+from agent.llm import ready as llm_ready
 from agent.export import xlsx
 from agent.profile import company_profile, profile_docx
 from agent.people import _lock as lead_lock
-from agent.people import MAX_PEOPLE, apply_notes, case_study, forget, growth_plan, enrich_company, mark_outreach, people_providers, review_company, rewrite_message, save_lead
+from agent.people import MAX_PEOPLE, apply_notes, case_study, forget, hide_company, growth_plan, enrich_company, mark_outreach, people_providers, review_company, rewrite_message, save_lead
 from agent.pipeline import LEADS_DIR, run_agent
 from agent.privacy import retention_days, sweep
 from agent.roles import buying_roles
@@ -100,7 +101,7 @@ async def styles():
 @app.get("/api/config")
 async def config():
     return reply(200, {"product": os.environ.get("PRODUCT_DESCRIPTION", ""), "criteria": os.environ.get("IDEAL_CUSTOMER", ""),
-                       "ready": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_API_KEY")), "people": people_providers(), "max_people": MAX_PEOPLE,
+                       "ready": llm_ready(), "people": people_providers(), "max_people": MAX_PEOPLE,
                        "engines": {"normal": bool(os.environ.get("EXA_API_KEY")), "deep": bool(os.environ.get("PARALLEL_API_KEY"))}})
 
 
@@ -130,7 +131,7 @@ async def read_json(request, limit=50_000):
 
 
 SEARCHES = {"/api/case-study", "/api/discover", "/api/chat"}  # actions that search the web
-ACTIONS = {"/api/review": review_company, "/api/people": enrich_company, "/api/save-lead": save_lead, "/api/message": rewrite_message, "/api/outreach": mark_outreach, "/api/notes": apply_notes, "/api/case-study": case_study, "/api/growth": growth_plan, "/api/discover": find_companies, "/api/chat": chat, "/api/chat/companies": chat_companies, "/api/forget": forget, "/api/buying-roles": buying_roles}
+ACTIONS = {"/api/review": review_company, "/api/people": enrich_company, "/api/save-lead": save_lead, "/api/message": rewrite_message, "/api/outreach": mark_outreach, "/api/notes": apply_notes, "/api/case-study": case_study, "/api/growth": growth_plan, "/api/discover": find_companies, "/api/chat": chat, "/api/chat/companies": chat_companies, "/api/forget": forget, "/api/hide": hide_company, "/api/buying-roles": buying_roles}
 
 
 @app.post("/api/review")
@@ -145,6 +146,7 @@ ACTIONS = {"/api/review": review_company, "/api/people": enrich_company, "/api/s
 @app.post("/api/chat")
 @app.post("/api/chat/companies")
 @app.post("/api/forget")
+@app.post("/api/hide")
 @app.post("/api/buying-roles")
 async def action(request: Request):
     body, error = await read_json(request)

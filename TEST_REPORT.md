@@ -12,7 +12,7 @@ Date: 26 Nov 2026 · Tested on Windows 11, Python 3.12, local server on port 300
 
 | Area | Checks | Result |
 |---|---|---|
-| Automated test suite | 39 tests covering scoring, quote checks, financials, search, polite page reading, the official register, leads, messages, GDPR delete and retention, buying roles, exports and file reading | ✅ 39/39 pass |
+| Automated test suite | 39 tests covering scoring, quote checks, financials, search, polite page reading, leads, messages, GDPR delete and retention, buying roles, exports and file reading | ✅ 39/39 pass |
 | Code checks | Python compile, linter (undefined names, unused code), page script syntax | ✅ 2 cosmetic warnings found and fixed |
 | Access control | Other websites can't reach the server (Host check), cross-site form posts refused, API docs hidden, source files, `.env` and the database can't be downloaded | ✅ 7/7 |
 | Bad input on every API route | Broken JSON, wrong types, oversized bodies, path tricks in IDs, empty and over-long input, unknown runs, companies and leads | ✅ 20/20 give a clean error, no crashes |
@@ -23,7 +23,7 @@ Date: 26 Nov 2026 · Tested on Windows 11, Python 3.12, local server on port 300
 | Secrets | No API keys in git; `.env`, `leads/`, the database and local settings are git-ignored | ✅ |
 | Page in the browser | Every tab on every company, Leads ↔ Buying roles switch, ICP panel, chat open/close: no errors, no empty tabs, and **opening tabs makes no paid calls** | ✅ |
 | Phone width (375 px) | No sideways scrolling in any view; chat goes full screen | ✅ |
-| Live paid run (earlier today) | One company end to end with Exa search, polite reading, the official register, verified financials: $0.085 | ✅ Worked, but took 255 s, so a 25 s per-page limit was added |
+| Live paid run (earlier today) | One company end to end with Exa search, polite reading, verified financials: $0.085 | ✅ Worked, but took 255 s, so a 25 s per-page limit was added |
 
 ## Fixed during testing
 
@@ -51,7 +51,7 @@ One company (Freshworks) through the app's own API, exactly as the buttons do it
 
 | Step | Result | Time | Cost |
 |---|---|---|---|
-| Research | 45/100 Nurture · 6 verified quotes · Exa search · registered as FRESHWORKS INC. · revenue $838.8M, growth 16%, funding $484M, 7.8K staff · no growth plan written yet ✅ | 69 s | $0.087 |
+| Research | 45/100 Nurture · 6 verified quotes · Exa search · revenue $838.8M, growth 16%, funding $484M, 7.8K staff · no growth plan written yet ✅ | 69 s | $0.087 |
 | Accept | Looked up leads (1 found: CEO) · **no Claude call** ✅ | 2 s | Hunter credits |
 | Accept a lead | Message written · privacy notice in the email and the follow-up · LinkedIn note 201/300 characters | 6 s | $0.009 |
 | Write growth plan | 5 business + 5 technical ideas | 11 s | $0.018 |

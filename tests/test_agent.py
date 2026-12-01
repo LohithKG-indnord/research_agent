@@ -20,7 +20,7 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY", "PARALLEL_API_KEY", "SEARCH_PROVIDER"):
+    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY", "PARALLEL_API_KEY", "SEARCH_PROVIDER", "LLM_PROVIDER"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(web, "_robots", {})
     monkeypatch.setattr(web, "_next", {})
@@ -889,48 +889,6 @@ def test_the_company_profile_is_made_once_cached_and_written_as_a_word_file(monk
         run(profile.company_profile({}, tmp_path))
 
 
-def test_the_official_register_match_is_strict_and_never_slows_or_breaks_research(monkeypatch):
-    from agent import registry
-
-    def rec(lei, name, country="IN", status="ACTIVE"):
-        return {"id": lei, "attributes": {"entity": {"legalName": {"name": name}, "legalAddress": {"country": country}, "status": status}}}
-    # Brand + legal suffix, or + one filler word, is the company; a business line, a foreign arm or a different firm is not.
-    assert registry.best_match([rec("A", "RAZORPAY SOFTWARE LIMITED")], "Razorpay", "India")["id"] == "A"
-    assert registry.best_match([rec("B", "INTERNATIONAL MONEY MATTERS PRIVATE LIMITED")], "International Money Matters Pvt Ltd (IMMPL)")["id"] == "B"
-    assert registry.best_match([rec("C", "PAYU FINANCE INDIA PRIVATE LIMITED")], "PayU India") is None
-    assert registry.best_match([rec("D", "SWIGGY INSTAMART PRIVATE LIMITED")], "Swiggy") is None
-    assert registry.best_match([rec("E", "JUSPAY EUROPE LIMITED", "IE"), rec("F", "JUSPAY TECHNOLOGIES PRIVATE LIMITED")], "Juspay")["id"] == "F"
-    assert registry.best_match([rec("G", "THE POSTMAN GCV", "BE")], "Postman, Inc.") is None
-    assert registry.best_match([rec("H", "ACME LIMITED", status="INACTIVE")], "Acme") is None
-    # Exact beats filler; the home country breaks a tie; a tie nothing breaks is no match.
-    assert registry.best_match([rec("I", "ZOHO TECHNOLOGIES CORPORATION", "US"), rec("J", "ZOHO CORPORATION PRIVATE LIMITED")], "Zoho Corporation")["id"] == "J"
-    assert registry.best_match([rec("K", "ACME LTD", "GB"), rec("L", "ACME INC", "US")], "Acme", "United States")["id"] == "L"
-    assert registry.best_match([rec("K", "ACME LTD", "GB"), rec("L", "ACME INC", "US")], "Acme") is None
-    holding = [rec("M", "RAZORPAY, INC.", "US"), rec("N", "RAZORPAY SOFTWARE LIMITED")]
-    assert registry.best_match(holding, "Razorpay", "Bengaluru, India")["id"] == "N" and registry.best_match(holding, "Razorpay")["id"] == "M"
-
-    def handler(method, url, body):
-        if "direct-parent" in url:
-            return httpx.Response(404)
-        if "ultimate-parent" in url:
-            return httpx.Response(200, json={"data": {"attributes": {"entity": {"legalName": {"name": "JUSPAY HOLDINGS LTD"}}}}})
-        return httpx.Response(200, json={"data": [rec("F", "JUSPAY TECHNOLOGIES PRIVATE LIMITED")]})
-    calls = fake_http(monkeypatch, handler)
-    got = run(registry.legal_entity("Juspay", "India"))
-    assert got == {"lei": "F", "legal_name": "JUSPAY TECHNOLOGIES PRIVATE LIMITED", "country": "IN", "parent": None, "ultimate_parent": "JUSPAY HOLDINGS LTD", "source": "GLEIF"}
-    assert all(u.startswith("https://api.gleif.org/") for u in calls)
-    assert registry.owners(got) == ["JUSPAY TECHNOLOGIES PRIVATE LIMITED", "JUSPAY HOLDINGS LTD"] and registry.owners(None) == []
-    # Register down or too slow: no entity, no exception, and the wait is capped.
-    fake_http(monkeypatch, lambda m, url, b: httpx.Response(503))
-    assert run(registry.legal_entity("Juspay", "India")) is None
-
-    async def slow(*a, **k):
-        await asyncio.sleep(5)
-    monkeypatch.setattr(web, "http", slow)
-    monkeypatch.setattr(registry, "TIMEOUT", 0.2)
-    assert run(registry.legal_entity("Juspay", "India")) is None
-
-
 def test_a_deleted_lead_is_erased_everywhere_and_never_looked_up_again(monkeypatch, tmp_path):
     from agent import people, privacy
     monkeypatch.setenv("HUNTER_API_KEY", "x")
@@ -1074,31 +1032,50 @@ def test_the_reranker_asks_claude_in_batches_and_keeps_the_passage_order(monkeyp
     assert run(rerank.rerank("q", [])) == {"scores": [], "method": "none", "usd": 0}
 
 
-def test_openai_scores_a_batch_only_when_claude_fails_and_its_key_is_set(monkeypatch):
+def test_a_claude_failure_never_falls_back_to_openai(monkeypatch):
     from agent import rerank
 
     async def broken_claude(*args, **kwargs):
         raise RuntimeError("overloaded")
     monkeypatch.setattr(rerank, "ask_json", broken_claude)
-    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
-        run(rerank.rerank("q", ["a", "b"]))  # no OpenAI key: the failure says how to add a fallback
+    monkeypatch.setenv("OPENAI_API_KEY", "test")  # even with an OpenAI key, Anthropic mode stays on Anthropic
+    urls = fake_http(monkeypatch, lambda m, url, b: httpx.Response(500))
+    with pytest.raises(RuntimeError, match=r"Reranking failed \(claude-haiku-5-5\): overloaded"):
+        run(rerank.rerank("q", ["a", "b"]))
+    assert urls == []
 
+
+def test_llm_provider_openai_sends_every_call_to_openai_and_none_to_anthropic(monkeypatch):
+    from agent import llm, rerank
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")  # present but unused
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        run(llm.ask_json("s", "p", {"type": "object", "properties": {}}))
+    assert not llm.ready()
     monkeypatch.setenv("OPENAI_API_KEY", "test")
+    assert llm.ready() and llm.model() == "gpt-5" and llm.chat_model() == "gpt-5-mini" and rerank.rerank_model() == "gpt-5-mini"
+
+    class NoAnthropic:
+        def __getattr__(self, name):
+            raise AssertionError("Anthropic must not be called when LLM_PROVIDER=openai")
+    monkeypatch.setattr(llm, "_client", NoAnthropic())
     bodies = []
 
     def handler(method, url, body):
         bodies.append(body)
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"scores": [{"id": 0, "score": 30}, {"id": 1, "score": 90}]})}}],
-                                         "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})
+        content = "A short answer." if "response_format" not in body else json.dumps({"scores": [{"id": 0, "score": 30}, {"id": 1, "score": 90}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})
     urls = fake_http(monkeypatch, handler)
     got = run(rerank.rerank("q", ["a", "b"]))
-    assert urls == ["https://api.openai.com/v1/chat/completions"] and bodies[0]["model"] == "gpt-5-mini"
-    assert bodies[0]["response_format"]["json_schema"]["strict"] is True
+    assert bodies[0]["model"] == "gpt-5-mini" and bodies[0]["response_format"]["json_schema"]["strict"] is True and bodies[0]["reasoning_effort"] == "low"
     assert got["scores"] == [0.3, 0.9] and got["method"] == "gpt-5-mini" and abs(got["usd"] - 0.00045) < 1e-9
+    answer = run(llm.ask_text("system", "context", [{"role": "user", "content": "hi"}]))
+    assert answer["text"] == "A short answer." and bodies[1]["messages"][0] == {"role": "system", "content": "system\n\ncontext"}
+    assert set(urls) == {"https://api.openai.com/v1/chat/completions"}
 
     fake_http(monkeypatch, lambda m, url, b: httpx.Response(500, text="down"))
-    with pytest.raises(RuntimeError, match="Claude: overloaded; OpenAI: OpenAI returned 500"):
-        run(rerank.rerank("q", ["a", "b"]))
+    with pytest.raises(RuntimeError, match="OpenAI returned 500"):
+        run(rerank.rerank("q", ["a", "b"]))  # and no fallback the other way either
 
 
 def test_up_to_three_product_files_are_read_together_and_a_fourth_is_refused(monkeypatch):
@@ -1154,3 +1131,42 @@ def test_one_search_engine_choice_covers_every_search_in_a_request(monkeypatch):
     par = run(find("parallel"))
     assert len(par) == 3 and all(u == "https://api.parallel.ai/v1/search" for u, _ in par)  # no Exa call at all
     assert web.current_engine() == "exa"  # the choice stays inside its own request
+
+
+def test_one_find_leads_button_uses_whichever_contact_provider_is_connected(monkeypatch, tmp_path):
+    from agent import people
+    run_id = "abababab-abab-abab-abab-abababababab"
+    write(tmp_path / f"{run_id}.json", {"run": {"run_id": run_id}, "companies": [{"id": "c1", "domain": "acme.com", "people": [], "review": {"decision": "accepted"}, "buyer_titles": ["CTO"], "buyer_departments": []}]})
+    tried = []
+
+    async def broken(**_):
+        tried.append("first")
+        raise RuntimeError("plan does not include the people API")
+
+    async def working(**_):
+        tried.append("second")
+        return {"people": [{"id": "x:1", "name": "Ana Roy", "title": "Chief Technology Officer", "email": "ana@acme.com", "status": "verified"}], "credits": 1}
+    monkeypatch.setattr(people, "PROVIDERS", {"first": ("FIRST_KEY", broken), "second": ("SECOND_KEY", working)})
+    ask = {"run_id": run_id, "company_id": "c1"}
+    with pytest.raises(ValueError, match="No contact data provider is connected"):
+        run(people.enrich_company(ask, tmp_path))
+    monkeypatch.setenv("FIRST_KEY", "k")
+    monkeypatch.setenv("SECOND_KEY", "k")
+    got = run(people.enrich_company(ask, tmp_path))  # no provider named: the failing one is skipped
+    assert tried == ["first", "second"] and [p["name"] for p in got["people"]] == ["Ana Roy"]
+    monkeypatch.delenv("SECOND_KEY")
+    with pytest.raises(RuntimeError, match="people API"):  # every provider failed: the reason is shown
+        run(people.enrich_company(ask, tmp_path))
+
+
+def test_a_removed_company_stays_removed_after_a_reload_and_can_be_restored(tmp_path):
+    from agent.people import hide_company
+    run_id = "99999999-9999-9999-9999-999999999999"
+    write(tmp_path / f"{run_id}.json", {"run": {"run_id": run_id}, "companies": [{"id": "c1", "name": "Acme", "people": [], "evidence": [{"quote": "kept"}]}]})
+    company = run(hide_company({"run_id": run_id, "company_id": "c1"}, tmp_path))
+    saved = json.loads((tmp_path / f"{run_id}.json").read_text(encoding="utf-8"))["companies"][0]
+    assert company["hidden"] is True and saved["hidden"] is True and saved["evidence"] == [{"quote": "kept"}]  # research is kept
+    run(hide_company({"run_id": run_id, "company_id": "c1", "hidden": False}, tmp_path))
+    assert "hidden" not in json.loads((tmp_path / f"{run_id}.json").read_text(encoding="utf-8"))["companies"][0]
+    with pytest.raises(ValueError, match="Unknown company"):
+        run(hide_company({"run_id": run_id, "company_id": "nope"}, tmp_path))

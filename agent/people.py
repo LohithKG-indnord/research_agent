@@ -354,6 +354,16 @@ async def mark_outreach(body, directory=LEADS_DIR):
     return await change(directory, body.get("run_id"), body.get("company_id"), fn)
 
 
+async def hide_company(body, directory=LEADS_DIR):
+    """Remove a company from the results the user sees (hidden=True), or bring it back (hidden=False). The research is kept."""
+    async def fn(company, result, where):
+        if body.get("hidden", True):
+            company["hidden"] = True
+        else:
+            company.pop("hidden", None)
+    return await change(directory, body.get("run_id"), body.get("company_id"), fn)
+
+
 async def forget(body, directory=LEADS_DIR):
     """Delete a lead everywhere and never contact or look them up again (GDPR erasure and objection)."""
     async with _lock():
@@ -369,7 +379,23 @@ async def enrich_company(body, directory=LEADS_DIR):
     async def fn(company, result, where):
         if (company.get("review") or {}).get("decision") != "accepted":
             raise ValueError("Accept the company before looking up people.")
-        await lookup(company, result, body.get("provider"), body.get("titles"), where)
+        # No provider named: use every connected one in turn until someone new is found, so the page needs one button
+        # whichever B2B data provider is set up.
+        providers = [body["provider"]] if body.get("provider") else people_providers()
+        if not providers:
+            raise ValueError("No contact data provider is connected. Add one to the server settings to find leads.")
+        error, worked = None, False
+        for provider in providers:
+            try:
+                await lookup(company, result, provider, body.get("titles"), where)
+            except Exception as e:  # noqa: BLE001 - try the next provider
+                error = e
+                continue
+            worked = True
+            if company["people_lookups"][-1]["found"]:
+                return
+        if not worked:
+            raise error
     return await change(directory, body.get("run_id"), body.get("company_id"), fn)
 
 

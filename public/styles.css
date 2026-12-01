@@ -25,7 +25,7 @@ h4{font-size:13px;font-weight:600;margin:0 0 10px;color:var(--ink)}
 body{background:var(--canvas)}
 main{max-width:1120px;margin:auto;padding:64px 16px 100px}
 .hero{max-width:760px;margin-bottom:32px}
-.hero .eyebrow{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.08em}
+.hero .eyebrow{color:var(--accent);font-size:13px;font-weight:700}
 h1{font-size:clamp(34px,5vw,48px);font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:12px 0 16px}
 .hero p{font-size:15px;color:var(--subtle)}
 .engine{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 18px;padding:12px 16px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface)}
@@ -52,14 +52,15 @@ input[type=file]{padding:8px}
 .file-list li{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);font-weight:400}
 .file-list .file-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-list .mini{margin:0;flex:none}.file-list button{flex:none;min-height:30px}
 textarea{min-height:72px;resize:vertical}
-button{background:var(--action);color:#fff;border:1px solid transparent;border-radius:8px;min-height:40px;padding:0 20px;font:600 14px var(--font);cursor:pointer;transition:background .16s var(--ease),transform .1s var(--ease)}
+button{background:var(--action);color:#fff;border:1px solid transparent;border-radius:10px;min-height:40px;padding:0 18px;font:600 14px var(--font);display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;transition:background .16s var(--ease),transform .1s var(--ease)}
 button:hover{background:var(--accent)}button:active{background:var(--pressed);transform:scale(.97)}
 form>button{grid-column:span 2;justify-self:start}
-button b{margin-left:10px;font-size:16px}
-button:disabled{opacity:.55;cursor:wait}
+
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
 button.alt-button,.actions button,.review button,.chips button{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong)}
+button.alt-button:hover,.actions button:hover,.review button:hover,.chips button:hover{border-color:var(--muted)}
 button.alt-button:hover,.actions button:hover,.review button:hover,.chips button:hover{background:var(--surface-2)}
-button.alt-button{min-height:36px;padding:0 14px;font-size:13px}
+button.alt-button{min-height:36px;padding:0 14px;font-size:13px;border-radius:10px}
 button.alt{background:none;border:0;min-height:0;padding:0;color:var(--accent);font:inherit;font-weight:600;cursor:pointer}button.alt:hover{background:none;text-decoration:underline}
 button.danger{background:var(--action);color:#fff}
 .mini{font-size:12px;margin:8px 0 0;color:var(--muted)}
@@ -86,8 +87,11 @@ label.inline{display:block;margin:.4rem 0}
 .results-head p{margin:0;font-size:13px}
 .actions{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
 label.inline-select{display:grid;gap:4px;font-size:12px}label.inline-select select{font-size:13px;padding:9px 10px;min-height:40px}label.inline-select select:disabled{opacity:.5}
-.card{margin-top:16px;padding:24px}
-.card header{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+.card{margin-top:16px;padding:24px;position:relative}
+.card header{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;padding-right:36px}
+.card-x{position:absolute;top:12px;right:12px;width:32px;height:32px;min-height:32px;padding:0;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--muted);font-size:20px;line-height:1;font-weight:400}
+.card-x:hover{background:var(--surface-2);color:var(--ink)}
+.removed-bar{margin:16px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:13px;color:var(--muted)}
 .rank{width:40px;height:40px;border-radius:999px;background:var(--coral-50);color:var(--accent);display:grid;place-items:center;font-weight:700}
 .title a{font-size:13px}
 .score{width:86px;height:86px;border-radius:999px;background:var(--surface-2);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink)}
@@ -117,7 +121,7 @@ blockquote footer{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;
 .financials dt{color:var(--muted)}.financials dd{margin:0}
 .review{border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 18px;display:grid;gap:12px;grid-template-columns:auto auto 1fr;align-items:center}
 .review>label,.review>div,.review>h4,.review>ul,.review>p{grid-column:1/-1;margin:0}
-.review button{min-height:36px;padding:0 14px;font-size:13px}
+.review button{min-height:36px;padding:0 14px;font-size:13px;border-radius:10px}
 .review button[aria-pressed=true]{background:var(--action);border-color:var(--action);color:#fff}
 .review button.switch{min-height:30px;padding:0 12px;font-size:12px;color:var(--muted)}
 .review ul{padding-left:18px;font-size:14px;line-height:1.8}
@@ -181,6 +185,20 @@ table.solve{border-collapse:collapse;width:100%;margin:0 0 18px;font-size:14px}t
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 @keyframes typing{0%,60%,100%{opacity:.35;transform:none}30%{opacity:1;transform:translateY(-3px)}}
 
+/* ---------- Loading states ---------- */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin,.progress .running .mark,.results-head.running h2::before,#status.running::before{display:inline-block;width:14px;height:14px;flex:none;border:2px solid var(--line-strong);border-top-color:var(--action);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px}
+.busy{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--card-shadow);font-size:13px;font-weight:600;color:var(--ink)}
+.busy[hidden]{display:none}
+#status.running::before,.results-head.running h2::before{content:'';margin-right:8px}
+#status.done::before{content:'✓ ';color:var(--success)}#status.failed::before{content:'✕ ';color:var(--accent)}
+.progress{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
+.progress li{display:flex;align-items:center;gap:8px;font-size:13px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.progress .state{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.progress .mark{display:inline-grid;place-items:center;width:14px;height:14px;flex:none;font-size:12px;font-weight:700}
+.progress .done .mark::before{content:'✓';color:var(--success)}.progress .done{border-color:var(--success-soft)}
+.progress .failed .mark::before{content:'✕';color:var(--accent)}.progress .failed{background:var(--coral-50);border-color:var(--coral-100)}
+
 /* ---------- Responsive and reduced motion ---------- */
 @media (max-width:760px){
   main{padding:40px 16px 80px}
@@ -224,3 +242,5 @@ button.link-button.danger{background:var(--action);color:#fff;border-radius:6px;
 .cta button,.review .cta button{white-space:nowrap;background:var(--action);color:#fff;border:0}
 .cta .mini{grid-column:1/-1;margin:0}
 @media (max-width:640px){.cta{grid-template-columns:1fr}.cta button{justify-self:start}}
+/* The main action inside a card section keeps the filled style */
+.review button.primary{background:var(--action);color:#fff;border-color:transparent}.review button.primary:hover{background:var(--accent)}

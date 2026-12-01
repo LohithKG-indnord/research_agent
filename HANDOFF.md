@@ -31,19 +31,20 @@ python server.py         # http://localhost:3000 (set PORT=3001 if 3000 is taken
 ```
 
 - Command line: `python cli.py "Zoho, zoho.com" --product "..." [--criteria "..."] [--fresh]`
-- Tests: `python -m pytest -q`. There are 40 tests; all are offline and free.
+- Tests: `python -m pytest -q`. There are 43 tests; all are offline and free.
 
 `.env` keys:
 
 | Key | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | **Required.** |
-| `CLAUDE_MODEL` | Model for judgement (research, scoring, messages, notes, growth plans). Defaults to `claude-sonnet-5-5` (Claude Sonnet 5.5). |
-| `CHAT_MODEL` | Model for the chat assistant. Defaults to `claude-haiku-5-5`. |
+| `LLM_PROVIDER` | AI provider for every call in the project: `anthropic` (default) or `openai`. No fallback between them. |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | **Required:** the key for the chosen provider. |
+| `CLAUDE_MODEL` / `OPENAI_MODEL` | Model for judgement (research, scoring, messages, notes, growth plans). Defaults `claude-sonnet-5-5` / `gpt-5`. |
+| `CHAT_MODEL` / `OPENAI_CHAT_MODEL` | Model for the chat assistant. Defaults `claude-haiku-5-5` / `gpt-5-mini`. |
 | `EXA_API_KEY` | **Required for web search.** Exa's official API, about $0.007 per search. |
 | `PARALLEL_API_KEY` | Optional. Enables "Parallel — deep research" in the search engine dropdown; every web search then uses Parallel's Search API ("advanced" mode) instead of Exa (see README). |
 | `CRAWLER_CONTACT` | A URL or email shown to website owners in the agent's User-Agent. Set it for production. |
-| `RERANK_MODEL` / `OPENAI_API_KEY` / `OPENAI_RERANK_MODEL` | Reranker. Claude model (default `claude-haiku-5-5`); OpenAI key and model (default `gpt-5-mini`) for the fallback, optional. |
+| `RERANK_MODEL` / `OPENAI_RERANK_MODEL` | Reranker model for each provider. Defaults `claude-haiku-5-5` / `gpt-5-mini`. |
 | `HUNTER_API_KEY` / `APOLLO_API_KEY` | Lead lookups. Apollo needs a paid plan. |
 | `SENDER_NAME` / `SENDER_TITLE` / `SENDER_COMPANY` | Signature for outreach messages. |
 | `PRODUCT_DESCRIPTION` / `IDEAL_CUSTOMER` | Optional form defaults. |
@@ -55,7 +56,7 @@ Never commit `.env` or `leads/`; both are git-ignored.
 ## How the work is split
 
 - **Free tools:** page reading (our own code; honest name, obeys `robots.txt`, paced per site).
-- **Reranker (paid, small):** Claude Haiku 5.5 scores passage relevance; OpenAI takes over a failed batch when `OPENAI_API_KEY` is set. Nothing runs locally.
+- **Reranker (paid, small):** a small model from the chosen provider (Claude Haiku 5.5 or `gpt-5-mini`) scores passage relevance. No fallback. Nothing runs locally.
 - **Claude (paid):** only *decides*: which company, which pages, the scores, the plans. It never browses.
 - **Exa or Parallel (paid):** all web search, through official APIs, picked in the dropdown at the top of the page (Exa by default). No search engine is scraped.
 
@@ -70,9 +71,8 @@ Never commit `.env` or `leads/`; both are git-ignored.
 | `agent/llm.py` | Claude calls (`ask_json` with a schema, falling back when the schema is too large), prompt caching, cost tracking, `ask_text` for chat. |
 | `agent/privacy.py` | GDPR duties for leads: privacy notice on every message, "Delete & don't contact" (erases everywhere, keeps only hashes in `leads/suppressed.json`), daily retention cleanup (`RETENTION_DAYS`). |
 | `agent/roles.py` | Buying roles tab: role-based inference of each lead's buying role (8 roles, primary + secondary), 100-point authority/influence score, confidence capped by public evidence, buying motion (IT Software vs Services), committee map. One Claude call per company. |
-| `agent/registry.py` | Legal entity and owners from GLEIF, the official LEI register (free, no key). Strict matching (no match rather than a wrong one), capped at 10 s, never fails a run. Owners feed the case-study "own group" filter. |
 | `agent/web.py` | Search (Exa, or Parallel for deep research; one choice per request via `use_engine`) and polite page reading: honest User-Agent, `robots.txt` (RFC 9309) on every redirect hop, at least 1 s between requests per site, no private IPs, LinkedIn or social sites. |
-| `agent/rerank.py` | API reranker: Claude Haiku scores passages 0-100 in batches of 40; OpenAI is the fallback per batch. Returns scores, models used and cost. |
+| `agent/rerank.py` | API reranker: the chosen provider's small model scores passages 0-100 in batches of 40. Returns scores, model used and cost. |
 | `agent/discover.py` | ICP "Find companies" (5 picks per call). |
 | `agent/chat.py` | Chat assistant: company search, answers from saved research, optional web search (one search per question with the chosen engine). |
 | `agent/profile.py` | "Download my company profile (Word)". Cached in `leads/profiles/`. |

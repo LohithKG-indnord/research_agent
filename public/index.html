@@ -9,62 +9,64 @@
   <link rel="stylesheet" href="/styles.css"/>
 </head>
 <body>
+<div id="busy" class="busy" role="status" aria-live="polite" hidden><span class="spin" aria-hidden="true"></span><span id="busy-text">Loading…</span></div>
 <main>
   <section class="hero">
-    <span class="eyebrow">LEAD RESEARCH AGENT</span>
+    <span class="eyebrow">Lead research</span>
     <h1>Will they buy? Know before you reach out.</h1>
-    <p>Name the companies you're targeting and say what you sell. The agent researches each one and tells you how well it fits, how likely it is to buy, and how your product could help it grow — every claim backed by a quote from the web.</p>
+    <p>Name the companies you're targeting and describe what you sell. Each company is researched and scored on fit and likelihood to buy, with a plan for how your product could help it grow. Every claim links to a quote from its source.</p>
   </section>
 
   <div class="engine">
-    <label for="search-engine">Search</label>
+    <label for="search-engine">Search depth</label>
     <select id="search-engine">
-      <option value="normal">Normal search — a quick search across the web for each company. Good results for most companies, and the fastest.</option>
-      <option value="deep">Deep search — digs deeper and brings back more detail from every page it finds. The best results, especially for smaller or less-known companies; takes a little longer.</option>
+      <option value="normal">Standard: a quick overview of each company</option>
+      <option value="deep">Deep: full research with richer evidence and figures (recommended)</option>
     </select>
   </div>
 
   <div class="modes" role="tablist">
     <button type="button" role="tab" data-mode="research" aria-selected="true">Research companies</button>
-    <button type="button" role="tab" data-mode="find" aria-selected="false">Find companies (ICP)</button>
+    <button type="button" role="tab" data-mode="find" aria-selected="false">Find companies</button>
   </div>
 
   <section class="panel" id="find" hidden>
-    <label class="wide">Ideal customer profile <span>who you want to sell to: industry, location, size, business model</span>
+    <label class="wide">Ideal customer profile <span>Who you sell to: industry, location, company size and business model.</span>
       <textarea id="icp" placeholder="e.g. SaaS companies in Bengaluru with 50–500 employees selling to enterprises"></textarea></label>
-    <p><button type="button" id="find-go">Find 5 companies <b>→</b></button></p>
+    <p><button type="button" id="find-go">Find 5 companies</button></p>
     <div id="find-status" class="mini" aria-live="polite"></div>
     <div id="found" hidden>
       <ul id="found-list"></ul>
-      <p class="found-actions"><button type="button" id="found-research">Research selected companies →</button> <button type="button" class="alt-button" id="found-copy">Copy selected</button> <button type="button" class="alt-button" id="found-clear">Clear suggestions</button></p>
+      <p class="found-actions"><button type="button" id="found-research">Research selected</button> <button type="button" class="alt-button" id="found-copy">Copy selected</button> <button type="button" class="alt-button" id="found-clear">Clear suggestions</button></p>
       <div id="clear-confirm" class="confirm-bar" role="alert" hidden><span id="clear-question"></span><button type="button" class="danger" id="clear-yes">Yes, clear</button><button type="button" class="alt-button" id="clear-no">Cancel</button></div>
     </div>
   </section>
 
   <section class="panel" id="research">
     <form id="run-form">
-      <label class="wide">Companies to research <span>one per line; add a domain after a comma if the name is ambiguous</span>
+      <label class="wide">Companies to research <span>One per line. Add the website after a comma if the name could mean more than one company.</span>
         <textarea name="companies" required autofocus placeholder="Razorpay&#10;Zoho, zoho.com&#10;Swiggy"></textarea></label>
-      <label class="wide">Your product <span>what you sell and the problem it solves</span><textarea name="product" id="product" placeholder="e.g. AI voice agent that automates inbound support calls"></textarea></label>
-      <label>…or your website <span>optional; the agent reads it to understand what you sell</span><input name="product_url" inputmode="url" placeholder="e.g. yourcompany.com"></label>
-      <div class="upload" role="group" aria-labelledby="upload-title"><span id="upload-title">…or decks / documents</span> <span class="hint">optional; up to 3 files about your company or your product — PDF, PowerPoint (PPTX), Word (DOCX) or text, up to 10 MB each</span>
+      <label class="wide">Your product <span>What you sell and the problem it solves.</span><textarea name="product" id="product" placeholder="e.g. AI voice agent that automates inbound support calls"></textarea></label>
+      <label>Or your website <span>Optional. Read to understand what you sell.</span><input name="product_url" inputmode="url" placeholder="e.g. yourcompany.com"></label>
+      <div class="upload" role="group" aria-labelledby="upload-title"><span id="upload-title">Or decks and documents</span> <span class="hint">Optional. Up to 3 files about your company or product: PDF, PPTX, DOCX or text, 10 MB each.</span>
         <input type="file" id="product-file" accept=".pdf,.pptx,.docx,.txt,.md" multiple hidden>
         <span class="file-row"><button type="button" class="alt-button" id="product-file-add">Choose files</button> <span class="mini" id="file-note" aria-live="polite">No files chosen</span></span>
         <ul class="file-list" id="file-list"></ul></div>
-      <p class="wide profile-row"><button type="button" class="alt-button" id="profile-go">Download my company profile (Word)</button> <span class="mini">what the agent understood about your company from the product text, website or documents above</span> <span id="profile-status" class="mini" aria-live="polite"></span></p>
-      <label class="wide">Ideal customer <span>optional</span><textarea name="criteria" id="criteria" placeholder="e.g. B2B or consumer companies with 200–5,000 staff and a large support team, India or US"></textarea></label>
-      <label class="check wide"><input type="checkbox" name="fresh" value="1"> Research again even if a company was researched in the last 7 days <span>(otherwise that research is reused)</span></label>
-      <button>Research companies <b>→</b></button>
+      <p class="wide profile-row"><button type="button" class="alt-button" id="profile-go">Download company profile</button> <span class="mini">A Word summary of what was understood about your company from the details above.</span> <span id="profile-status" class="mini" aria-live="polite"></span></p>
+      <label class="wide">Ideal customer <span>Optional.</span><textarea name="criteria" id="criteria" placeholder="e.g. B2B or consumer companies with 200–5,000 staff and a large support team, India or US"></textarea></label>
+      <label class="check wide"><input type="checkbox" name="fresh" value="1"> Refresh companies researched in the last 7 days <span>(otherwise the earlier research is reused)</span></label>
+      <button>Research companies</button>
     </form>
     <div id="status" aria-live="polite"></div>
+    <ul id="progress" class="progress" aria-label="Research progress" hidden></ul>
     <ol id="log" hidden></ol>
   </section>
 
   <section id="results" hidden>
     <div class="results-head">
-      <div><span class="eyebrow">ACCOUNT ASSESSMENTS</span><h2 id="results-title"></h2><p id="results-meta"></p></div>
+      <div><span class="eyebrow">Account assessments</span><h2 id="results-title"></h2><p id="results-meta"></p></div>
       <div class="actions"><label class="inline-select">What <select id="dl-what"><option value="companies">Company research</option><option value="leads">Accepted leads</option></select></label>
-        <label class="inline-select">Format <select id="dl-format"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF report (print / save as PDF)</option><option value="csv">CSV</option><option value="json">JSON (everything)</option></select></label>
+        <label class="inline-select">Format <select id="dl-format"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF report</option><option value="csv">CSV</option><option value="json">JSON (all data)</option></select></label>
         <button type="button" id="dl-go">Download</button></div>
     </div>
     <div id="cards"></div>

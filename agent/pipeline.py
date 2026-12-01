@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 from .capacity import buying_capacity
 from .db import try_save, with_job
 from .llm import ask_json, model
-from .registry import legal_entity, owners
 from .rerank import rerank
 from .util import jround, now_iso, to_json
 from .web import domain_of, engine_of, fetch_page, fetchable, map_limit, same_site, search, use_engine
@@ -662,7 +661,6 @@ async def run_agent(raw, emit=lambda event: None):
             log("identifying and searching the web…")
             ident = await identify(inp, entry)
             log(f"identified as {ident['name']} ({ident['domain'] or 'no domain'}, {ident['identity_confidence']} confidence); {len(ident['leads'])} research links")
-            registry = asyncio.create_task(legal_entity(ident["name"], ident.get("region") or ""))  # runs while pages are read
             gathered = await gather_pages(ident, inp["deep"])
             pages = gathered["pages"]
             if not pages:
@@ -681,8 +679,6 @@ async def run_agent(raw, emit=lambda event: None):
             }
             s = score_company(q, sel["sources"], ident["domain"], ident["identity_confidence"])
             home = gathered["home"]
-            entity = await registry
-            related = list(dict.fromkeys([*q["related_companies"], *owners(entity)]))  # registered owners join the "own group" list
             company = {
                 "id": str(uuid.uuid4()), "input_name": entry["name"], "name": ident["name"], "domain": ident["domain"], "website": home["url"] if home else (f"https://{ident['domain']}" if ident["domain"] else None),
                 "identity_confidence": ident["identity_confidence"], "alternatives": ident.get("alternatives") or [], "industry": q["industry"], "size_band": q["size_band"], "location": q["location"],
@@ -693,7 +689,7 @@ async def run_agent(raw, emit=lambda event: None):
                 "summary": q["summary"], "verdict": q["verdict"], "pitch_angle": q["pitch_angle"], "fit_reasons": q["fit_reasons"], "objections": q["objections"],
                 "buying_signals": [{**b, "url": next((x["url"] for x in sel["sources"] if x["id"] == b["source_id"]), None)} for b in q["buying_signals"]],
                 "buyer_titles": q["buyer_titles"], "buyer_departments": [d for d in q["buyer_departments"] if d in DEPARTMENTS][:2], "evidence": s["evidence"], "unknowns": q["unknowns"],
-                "business_type": ident.get("business_type") or "", "region": ident.get("region") or "", "related_companies": related, "legal_entity": entity,
+                "business_type": ident.get("business_type") or "", "region": ident.get("region") or "", "related_companies": q["related_companies"],
                 "financials": (fins := check_financials(q["financials"], sel["sources"], ident["name"])), "buying_capacity": buying_capacity(fins, q["willingness_to_buy"] if q["willingness_to_buy"] in ("high", "medium", "low") else "low"), "pages_read": pages_read, "usage": usage, "people": [],
                 "review": {"decision": None, "reason": None, "decided_by": None, "decided_at": None},
             }

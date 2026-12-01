@@ -19,7 +19,7 @@ copy .env.example .env
 python server.py
 ```
 
-Open http://localhost:3000. If that port is taken, set `PORT=3001`. The only required key is `ANTHROPIC_API_KEY`; see `.env.example` for the others.
+Open http://localhost:3000. If that port is taken, set `PORT=3001`. The only required key is the one for your AI provider: `ANTHROPIC_API_KEY` by default, or `OPENAI_API_KEY` with `LLM_PROVIDER=openai`; see `.env.example` for the others.
 
 Command line:
 
@@ -84,7 +84,7 @@ The **Ask about a company** button opens a side panel. Search for one of your re
 
 1. **Search and identify.** Three searches: the official website, news and funding, and topics tied to your product. Claude reads only the result list, confirms the company and its domain, and picks pages. Claude never browses.
 2. **Read.** The agent fetches the home, about, careers, products, news and customers pages plus the picked pages. Two more searches look for revenue/profit for the latest years and for funding/employees.
-3. **Rerank.** Claude Haiku 5.5 (`RERANK_MODEL`) scores every passage 0-100 for relevance to your product, 40 passages per call, and the agent keeps the top 18 plus up to 8 financial passages. If a Claude call fails and `OPENAI_API_KEY` is set, OpenAI (`OPENAI_RERANK_MODEL`, default `gpt-5-mini`) scores that batch instead; with no OpenAI key the company fails with the reason. About $0.005-0.01 per company, included in `usage`. Every passage is sent to the API, not only the ones kept.
+3. **Rerank.** A small model from your AI provider scores every passage 0-100 for relevance to your product, 40 passages per call, and the agent keeps the top 18 plus up to 8 financial passages: Claude Haiku 5.5 (`RERANK_MODEL`), or `OPENAI_RERANK_MODEL` (default `gpt-5-mini`) with `LLM_PROVIDER=openai`. If the call fails, the company fails with the reason; there is no fallback to the other provider. About $0.005-0.01 per company, included in `usage`. Every passage is sent to the API, not only the ones kept.
 4. **Score.** Claude scores the company from those passages only and must quote them word for word.
 5. **Verify.** Quotes that don't match the fetched text are marked inferred and don't count. A dimension with no verified quote is capped at 35, and financial figures must appear on their page.
 
@@ -93,15 +93,6 @@ Score weights (`WEIGHTS` in `agent/pipeline.py`): has the problem 30, profile fi
 **Search.** All web search goes through official, keyed APIs: Exa by default, or Parallel when it is picked in the dropdown (see below). The agent never scrapes a search engine. Without `EXA_API_KEY` there is no search, and a company is researched only from a website you give.
 
 **Search dropdown.** A dropdown at the top of the page offers **Normal search** and **Deep search**; the page never names the providers, and it shows no token counts or costs (each result's `usage` in the saved JSON still records them). The choice covers every web search: research, Find companies, case studies and chat web search. **Normal search = Exa (the default)** searches its own index and returns short highlights, about $0.007 per search. **Deep search = Parallel** uses Parallel's official Search API in its "advanced" mode and returns longer page excerpts, about $0.005 per search; it needs `PARALLEL_API_KEY`, and the option is greyed out without it. The page remembers your choice. Research made with one engine is only reused by a run with the same engine. Parallel's EU endpoint offers only "basic" mode, so Parallel searches use its main endpoint. In a 25-search test on 5 past companies ("basic" mode), Parallel returned rich text for 97% of results (Exa: 74%), found every official website (Exa: 4 of 5) and cost 29% less, but took about 0.6 s longer per search. A full research comparison hasn't been run yet.
-
-**Official register (GLEIF).** While pages are read, the agent looks the company up in GLEIF, the official global register of Legal Entity Identifiers (open data, free, no key). The lookup has three effects:
-
-- When it finds the company, the card shows the registered legal name and country, the owner when the register records one, and a link to the record.
-- The registered name and owners are added to the "own group" list, so the case study never picks the company's own group.
-- A match must be unambiguous: the brand plus a legal suffix, or plus one word such as "Technologies"; an entity in the company's own country wins.
-  - A business line ("PayU Finance"), a subsidiary ("Swiggy Instamart") or a tie it can't break gives no match, rather than a wrong one.
-
-The lookup is capped at 10 seconds. If the register is slow or down, research carries on without it.
 
 **Reading websites.** The agent reads public pages the way a well-behaved crawler does:
 
@@ -114,8 +105,9 @@ The lookup is capped at 10 seconds. If the register is slow or down, research ca
 
 **Claude.**
 
-- `CLAUDE_MODEL` makes the judgement calls (research, scoring, messages, notes, growth plans). Default `claude-sonnet-5-5` (Claude Sonnet 5.5).
-- `CHAT_MODEL` answers chat questions (default `claude-haiku-5-5`).
+- `LLM_PROVIDER` picks the AI provider for every call in the project: `anthropic` (default) or `openai`. There is no fallback between them.
+- `CLAUDE_MODEL` makes the judgement calls (research, scoring, messages, notes, growth plans). Default `claude-sonnet-5-5` (Claude Sonnet 5.5). Under OpenAI: `OPENAI_MODEL` (default `gpt-5`).
+- `CHAT_MODEL` answers chat questions (default `claude-haiku-5-5`). Under OpenAI: `OPENAI_CHAT_MODEL` (default `gpt-5-mini`).
 - Calls use structured JSON output. If a schema is refused as "too large", the call falls back to a plain prompt.
 - System prompts are cached.
 

@@ -1,4 +1,13 @@
 const $ = s => document.querySelector(s);
+// Every server call turns the busy indicator on until it ends, so it is always clear whether something is still loading.
+let busy = 0;
+const setBusy = d => { busy = Math.max(0, busy + d); $('#busy').hidden = !busy; };
+const nativeFetch = window.fetch.bind(window);
+// Chat calls are the exception: they show their own typing dots inside the chat panel, not on the whole page.
+window.fetch = (...args) => {
+  if (String(args[0]).startsWith('/api/chat')) return nativeFetch(...args);
+  setBusy(1); return nativeFetch(...args).finally(() => setBusy(-1));
+};
 const form = $('#run-form'), status = $('#status'), log = $('#log');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = v => { try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : '#'; } catch { return '#'; } };
@@ -17,7 +26,7 @@ const searchEngine = () => engineSelect.value;
 function setEngines(ready) {
   const deep = engineSelect.querySelector('option[value=deep]');
   deep.disabled = !!ready && !ready.deep;
-  deep.textContent = `Deep search — digs deeper and brings back more detail from every page it finds. The best results, especially for smaller or less-known companies; takes a little longer.${deep.disabled ? ' (not set up yet)' : ''}`;
+  deep.textContent = `Deep: full research with richer evidence and figures${deep.disabled ? ' (not available)' : ' (recommended)'}`;
   if (deep.disabled && searchEngine() === 'deep') engineSelect.value = 'normal';
 }
 try { const saved = localStorage.getItem('search-engine'); if (saved === 'normal' || saved === 'deep') engineSelect.value = saved; } catch {}
@@ -35,7 +44,7 @@ fetch('/api/config').then(r => r.json()).then(async c => {
   if (c.product) $('#product').value = c.product;
   if (c.criteria) $('#criteria').value = c.criteria;
   setEngines(c.engines);
-  if (!c.ready) status.textContent = 'Add ANTHROPIC_API_KEY to .env and restart the server to run the agent.';
+  if (!c.ready) status.textContent = 'Research is not available yet: the server is not fully set up. Ask your administrator.';
 }).catch(() => {});
 
 // Up to 3 decks / documents. Choosing adds to the list (the same file twice is ignored); each one has its own Remove.
@@ -88,7 +97,7 @@ $('#profile-go').onclick = async () => {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the profile.');
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: 'company-profile.docx' });
     a.click(); URL.revokeObjectURL(a.href);
-    say.textContent = 'Downloaded company-profile.docx.';
+    say.textContent = 'Profile downloaded.';
   } catch (err) { say.textContent = err.message; }
   button.disabled = false;
 };
@@ -96,9 +105,10 @@ $('#profile-go').onclick = async () => {
 form.addEventListener('submit', async e => {
   e.preventDefault();
   const button = form.querySelector('button:not([type=button])');
-  button.disabled = true; live.length = 0; lastResult = null;
+  button.disabled = true; live.length = 0; lastResult = null; progress.clear();
   log.replaceChildren(); log.hidden = false; $('#results').hidden = true;
-  status.textContent = 'Starting…';
+  status.textContent = 'Starting…'; status.className = 'running';
+  setBusy(1); // fetch() returns when the stream starts; the run is busy until the stream ends
   try {
     const body = await formBody();
     const res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -114,13 +124,53 @@ form.addEventListener('submit', async e => {
     }
   } catch (err) {
     status.textContent = err.message;
-  } finally { button.disabled = false; }
+  } finally {
+    button.disabled = false; setBusy(-1); progress.finish();
+    status.className = lastResult ? 'done' : 'failed';
+    $('.results-head')?.classList.remove('running');
+  }
 });
+
+// One row per company in the run: researching (spinner), done (tick) or failed (cross), from the run's own events.
+const progress = (() => {
+  const ul = $('#progress'), rows = new Map();
+  const row = name => {
+    if (!rows.has(name)) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="mark" aria-hidden="true"></span><b></b> <span class="state"></span>';
+      li.querySelector('b').textContent = name;
+      ul.append(li); ul.hidden = false; rows.set(name, li);
+      set(name, 'running', 'researching…');
+    }
+    return rows.get(name);
+  };
+  const set = (name, cls, text) => { const li = row(name); li.className = cls; li.querySelector('.state').textContent = text; };
+  return {
+    clear() { rows.clear(); ul.replaceChildren(); ul.hidden = true; },
+    log(message) {
+      const m = /^\[(.+?)\] (.*)$/.exec(message);
+      if (!m) return;
+      if (m[2].startsWith('⚠ failed')) set(m[1], 'failed', 'failed');
+      else if (!rows.get(m[1])?.matches('.done,.failed')) set(m[1], 'running', `researching… ${m[2]}`);
+    },
+    done(name) { set(name, 'done', 'done'); },
+    // The stream ended: anything still marked as running was cut off.
+    finish() { rows.forEach((li, name) => { if (li.matches('.running')) set(name, 'failed', 'stopped before it finished'); }); },
+    counts() { const all = [...rows.values()]; return { total: all.length, left: all.filter(li => li.matches('.running')).length }; },
+  };
+})();
 
 function handle(ev) {
   if (ev.type === 'stage') { status.textContent = ev.message; addLog(ev.message, 'stage'); }
-  else if (ev.type === 'log') addLog(ev.message);
-  else if (ev.type === 'company') { live.push(ev.company); renderCards([...live].sort((a, b) => b.fit_score - a.fit_score)); $('#results-title').textContent = 'Research in progress…'; $('#results-meta').textContent = `${live.length} done so far`; }
+  else if (ev.type === 'log') { addLog(ev.message); progress.log(ev.message); }
+  else if (ev.type === 'company') {
+    live.push(ev.company); progress.done(ev.company.input_name);
+    renderCards([...live].sort((a, b) => b.fit_score - a.fit_score));
+    const { total, left } = progress.counts();
+    $('.results-head').classList.add('running');
+    $('#results-title').textContent = `Research in progress: ${live.length} of ${total} done`;
+    $('#results-meta').textContent = left ? `Still researching ${left} compan${left === 1 ? 'y' : 'ies'}; their cards appear here when ready.` : 'Finishing up…';
+  }
   else if (ev.type === 'result') { lastResult = ev.result; renderResult(ev.result); }
   else if (ev.type === 'error') { status.textContent = `Error: ${ev.message}`; addLog(ev.message, 'error'); }
 }
@@ -131,7 +181,8 @@ function addLog(text, cls = '') {
 }
 
 function renderResult(r) {
-  $('#results-title').textContent = `${r.counts.researched} compan${r.counts.researched === 1 ? 'y' : 'ies'} assessed`;
+  $('.results-head').classList.remove('running');
+  $('#results-title').textContent = `Research complete: ${r.counts.researched} compan${r.counts.researched === 1 ? 'y' : 'ies'} assessed`;
   $('#results-meta').textContent = r.failed.length ? `Failed: ${r.failed.map(f => `${f.input_name} (${f.error})`).join(', ')}` : '';
   renderCards(r.companies);
 }
@@ -204,14 +255,14 @@ const caseStudy = cs => `<div class="case">
 
 // The company's group and related companies, minus the company itself (its registered name is added for the case-study filter).
 const plainName = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/\b(private|pvt|limited|ltd|inc|llc|llp|corp|corporation|company|co)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
-const groupOf = c => [...new Set(c.related_companies || [])].filter(n => plainName(n) && ![c.name, c.legal_entity?.legal_name].some(x => plainName(x) === plainName(n)));
+const groupOf = c => [...new Set(c.related_companies || [])].filter(n => plainName(n) && ![c.name, c.legal_entity?.legal_name].some(x => plainName(x) === plainName(n)) /* legal_entity: older runs only */);
 
 // A decision shows as a badge; the one button left switches it.
 const decided = (decision, what) => `<span class="badge ${decision}">${decision === 'accepted' ? '✓' : '✕'} ${what} ${decision}</span>`;
 
 function decisionBar(c) {
   const decision = c.review?.decision;
-  const hint = config.people.length ? `Accepting looks up to ${config.max_people} people at Director level and above` : 'Accept the company to look up leads';
+  const hint = config.people.length ? `Accepting finds up to ${config.max_people} decision makers (Director level and above)` : 'Accept the company to find its decision makers';
   return `<div class="review">
     ${decision ? `${decided(decision, 'Company')}<button type="button" class="switch" data-decision="${decision === 'accepted' ? 'rejected' : 'accepted'}">${decision === 'accepted' ? 'Reject instead' : 'Accept instead'}</button>`
     : `<button type="button" data-decision="accepted">Accept</button><button type="button" data-decision="rejected">Reject</button>`}
@@ -241,11 +292,11 @@ function leadsList(c) {
       : `<button type="button" class="lead" data-person="${esc(p.id)}" data-lead="accept">Accept</button> <button type="button" class="lead" data-person="${esc(p.id)}" data-lead="reject">Reject</button>`} <b>${esc(p.name)}</b> ${esc(p.title)} ${p.email ? `<a href="mailto:${encodeURIComponent(p.email)}">${esc(p.email)}</a>` : '<span class="mini">no email</span>'} <span class="pill ${p.status === 'verified' ? 'verified' : 'inferred'}">${esc(p.status)}</span>${p.profile_url ? ` <a href="${profileUrl(p)}" target="_blank" rel="noreferrer">${/linkedin\.com/i.test(p.profile_url) ? 'LinkedIn' : 'profile'}</a>` : ` <a href="${linkedinSearch(p, c)}" target="_blank" rel="noreferrer">find on LinkedIn</a>`} <span class="mini">${esc(p.source)}${p.from_run ? ' · from an earlier run' : isNew(p) ? '' : ' · earlier lookup'}</span>${p.saved ? ' <span class="mini">· message in the Messages tab</span>' : ''} <button type="button" class="link-button" data-forget="${esc(p.id)}" title="Erase this person from every run and the database, and never look them up again">Delete &amp; don't contact</button></li>`).join('');
   return `<div class="review">
     ${c.people_error ? `<p class="mini warn">Lead lookup failed: ${esc(c.people_error)}</p>` : ''}
-    ${decision === 'accepted' ? `<label>Job titles <span>comma-separated; empty uses the buyer titles for your product. Only Director level and above is kept: C-level, founders, VPs, directors and heads.</span><input class="titles" placeholder="${esc((c.buyer_titles || []).join(', ') || 'e.g. Chief Operating Officer, CTO, VP Operations')}"/></label>
-      <div>${config.people.map(p => `<button type="button" data-provider="${esc(p)}">Find ${c.people.length ? 'more ' : ''}leads with ${esc(p[0].toUpperCase() + p.slice(1))} (up to ${config.max_people} new people)</button>`).join(' ') || '<p class="mini">To look up leads, please provide an API key for the lead lookup service.</p>'}</div>
+    ${decision === 'accepted' ? `<label>Job titles <span>Optional. Separate titles with commas, or leave empty to use the suggested buyers. Only Director level and above is kept.</span><input class="titles" placeholder="${esc((c.buyer_titles || []).join(', ') || 'e.g. Chief Operating Officer, CTO, VP Operations')}"/></label>
+      <div>${config.people.length ? `<button type="button" class="primary" data-find-leads>${c.people.length ? `Find ${config.max_people} more leads` : `Find ${config.max_people} leads`}</button>` : '<p class="mini">No contact data provider is connected yet. Ask your administrator to connect one to find leads.</p>'}</div>
       ${c.people.length ? `<h4>Leads (${c.people.length}, ${c.people.filter(p => p.saved).length} accepted)</h4>
         <label class="inline">Show <select class="show"><option value="all">All leads, including earlier ones (${c.people.length})</option><option value="new"${all ? '' : ' selected'}>New leads from the last lookup (${c.people.filter(isNew).length})</option></select></label>
-        <p class="mini">Each lookup returns only people you haven't seen before. Only accepted leads go into the database and the accepted leads export.${c.people_lookups?.at(-1)?.not_senior ? ` The last lookup skipped ${c.people_lookups.at(-1).not_senior} people below Director level.` : ''}</p>
+        <p class="mini">Each search returns only people you haven't seen yet. Accepted leads are saved and included in the export.${c.people_lookups?.at(-1)?.not_senior ? ` The last lookup skipped ${c.people_lookups.at(-1).not_senior} people below Director level.` : ''}</p>
         ${people ? `<ul>${people}</ul>` : '<p class="mini">The last lookup found no new people. Try other job titles, or show all leads.</p>'}` : c.people_lookups?.length ? '<p class="mini">No leads found yet. Try other job titles.</p>' : ''}` : ''}
   </div>`;
 }
@@ -289,21 +340,23 @@ $('#cards').addEventListener('click', async e => {
   }
   const erase = e.target.closest('[data-forget]');
   if (erase) return forgetLead(erase);
-  const button = e.target.closest('[data-decision], [data-provider], [data-person], [data-rewrite], [data-outreach], [data-notes], [data-case]');
+  const hide = e.target.closest('[data-hide], [data-restore]');
+  if (hide) return setHidden(hide);
+  const button = e.target.closest('[data-decision], [data-find-leads], [data-person], [data-rewrite], [data-outreach], [data-notes], [data-case]');
   if (!button) return;
   const box = button.closest('.card'), say = box.querySelector('[role=status]'), run = lastResult;
-  const { decision, provider, person, outreach } = button.dataset, rewrite = 'rewrite' in button.dataset, notes = 'notes' in button.dataset, caseRun = 'case' in button.dataset;
+  const { decision, person, outreach } = button.dataset, findLeads = 'findLeads' in button.dataset, rewrite = 'rewrite' in button.dataset, notes = 'notes' in button.dataset, caseRun = 'case' in button.dataset;
   const li = button.closest('li'), personId = person || li?.dataset.leadId;
   // A button pressed again clears the status.
   const status = outreach && button.getAttribute('aria-pressed') !== 'true' ? outreach : null;
   box.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  say.textContent = caseRun ? 'Searching for a case study…' : notes ? 'Updating the results with your notes…' : rewrite ? 'Rewriting the message…' : person ? (button.dataset.lead === 'accept' ? 'Saving and writing a message…' : 'Saving…') : decision === 'accepted' && config.people.length ? 'Looking up leads…' : provider ? 'Looking up leads…' : 'Saving…';
+  say.textContent = caseRun ? 'Searching for a case study…' : notes ? 'Updating the results with your notes…' : rewrite ? 'Rewriting the message…' : person ? (button.dataset.lead === 'accept' ? 'Saving and writing a message…' : 'Saving…') : decision === 'accepted' && config.people.length ? 'Looking up leads…' : findLeads ? 'Looking up leads…' : 'Saving…';
   try {
-    const url = caseRun ? '/api/case-study' : notes ? '/api/notes' : rewrite ? '/api/message' : outreach ? '/api/outreach' : person ? '/api/save-lead' : provider ? '/api/people' : '/api/review';
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ search: searchEngine(), run_id: run.run.run_id, company_id: box.dataset.id, decision, provider, person_id: personId, saved: person ? button.dataset.lead === 'accept' : undefined, titles: box.querySelector('.titles')?.value, feedback: li?.querySelector('.msg-feedback')?.value, status, notes: notes ? box.querySelector('.notes').value : undefined }) });
+    const url = caseRun ? '/api/case-study' : notes ? '/api/notes' : rewrite ? '/api/message' : outreach ? '/api/outreach' : person ? '/api/save-lead' : findLeads ? '/api/people' : '/api/review';
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ search: searchEngine(), run_id: run.run.run_id, company_id: box.dataset.id, decision, person_id: personId, saved: person ? button.dataset.lead === 'accept' : undefined, titles: box.querySelector('.titles')?.value, feedback: li?.querySelector('.msg-feedback')?.value, status, notes: notes ? box.querySelector('.notes').value : undefined }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-    if (provider || decision === 'accepted') tabs[data.id] = 'leads';
+    if (findLeads || decision === 'accepted') tabs[data.id] = 'leads';
     run.companies[run.companies.findIndex(c => c.id === data.id)] = data;
     if (lastResult === run) renderCards(run.companies);
   } catch (err) {
@@ -313,10 +366,24 @@ $('#cards').addEventListener('click', async e => {
 });
 
 // GDPR erasure + objection: the first click asks, the second deletes the person everywhere and blocks future lookups.
+// × on a card removes the company from the results (saved, so it stays removed after a reload); Undo / Restore all brings them back.
+async function setHidden(button) {
+  const run = lastResult, restore = 'restore' in button.dataset;
+  const ids = restore ? run.companies.filter(c => c.hidden).map(c => c.id) : [button.closest('.card').dataset.id];
+  button.disabled = true;
+  try {
+    for (const id of ids) {
+      const data = await postJson('/api/hide', { run_id: run.run.run_id, company_id: id, hidden: !restore });
+      run.companies[run.companies.findIndex(c => c.id === id)] = data;
+    }
+  } catch (err) { $('#results-meta').textContent = err.message; button.disabled = false; }
+  if (lastResult === run) renderCards(run.companies);
+}
+
 async function forgetLead(button) {
   if (!button.dataset.armed) {
     button.dataset.armed = '1';
-    button.textContent = 'Click again to delete everywhere (cannot be undone)';
+    button.textContent = 'Click again to delete permanently';
     button.classList.add('danger');
     setTimeout(() => { if (button.isConnected) { delete button.dataset.armed; button.textContent = "Delete & don't contact"; button.classList.remove('danger'); } }, 6000);
     return;
@@ -335,7 +402,7 @@ async function forgetLead(button) {
 }
 
 // A paid step waiting for the user: what it gives, a clear button, and what it costs.
-const cta = (title, what, label, attr, cost) => `<div class="cta"><div><b>${esc(title)}</b><p>${esc(what)}</p></div><button type="button" ${attr}>${esc(label)} <b>→</b></button>${cost ? `<p class="mini">${esc(cost)}</p>` : ''}</div>`;
+const cta = (title, what, label, attr, cost) => `<div class="cta"><div><b>${esc(title)}</b><p>${esc(what)}</p></div><button type="button" ${attr}>${esc(label)}</button>${cost ? `<p class="mini">${esc(cost)}</p>` : ''}</div>`;
 
 // ---------- Buying roles: role-based inference of each lead's place in the buying committee ----------
 const ROLE_ORDER = ['Initiator', 'Influencer', 'Champion', 'Decision Maker', 'Economic Buyer', 'Buyer / Procurement', 'Gatekeeper', 'End User'];
@@ -413,7 +480,9 @@ async function writeGrowth(id, again = false) {
 
 function renderCards(companies) {
   $('#results').hidden = false;
-  $('#cards').innerHTML = companies.map((c, i) => {
+  const removed = companies.filter(c => c.hidden);
+  $('#cards').innerHTML = (removed.length ? `<p class="removed-bar" role="status">Removed from these results: ${removed.map(c => esc(c.name)).join(', ')}. <button type="button" class="alt" data-restore>${removed.length === 1 ? 'Undo' : 'Restore all'}</button></p>` : '')
+    + companies.filter(c => !c.hidden).map((c, i) => {
     const verified = c.evidence.filter(e => e.status === 'verified').length;
     const inferred = c.evidence.length - verified;
     const hasGrowth = c.growth_play || c.growth_business?.length || c.path_to_win?.length;
@@ -427,6 +496,7 @@ function renderCards(companies) {
     const panel = (id, html) => `<div data-panel="${id}" ${tab === id ? '' : 'hidden'}>${html}</div>`;
     return `<article class="card" data-id="${esc(c.id)}">
       <header>
+        ${lastResult ? `<button type="button" class="card-x" data-hide aria-label="Remove ${esc(c.name)} from the results" title="Remove from results">×</button>` : ''}
         <div class="rank">${i + 1}</div>
         <div class="title"><h3>${esc(c.name)}</h3><a href="${safeUrl(c.website)}" target="_blank" rel="noreferrer">${esc(c.domain)} ↗</a>
           ${c.identity_confidence !== 'high' ? `<span class="pill inferred">${esc(c.identity_confidence)} confidence this is “${esc(c.input_name)}”</span>` : ''}
@@ -435,7 +505,6 @@ function renderCards(companies) {
           ${c.reused_from ? `<p class="mini">Reused research from ${esc(new Date(c.reused_from.at).toLocaleDateString())} · <button type="button" class="alt" data-alt="${esc(c.domain ? `${c.input_name}, ${c.domain}` : c.input_name)}" data-fresh>Research again</button></p>` : ''}</div>
       </header>
       <p class="summary">${esc(c.summary)}</p>
-      ${c.legal_entity ? `<p class="mini">Registered as ${esc(c.legal_entity.legal_name)} (${esc(c.legal_entity.country || '')})${c.legal_entity.ultimate_parent || c.legal_entity.parent ? ` · owned by ${esc(c.legal_entity.ultimate_parent || c.legal_entity.parent)}` : ''} · <a href="https://search.gleif.org/#/record/${encodeURIComponent(c.legal_entity.lei)}" target="_blank" rel="noreferrer">official LEI register ↗</a></p>` : ''}
       <div class="verdict wtb-${esc(c.willingness_to_buy)}"><b>Willingness to buy: ${esc(c.willingness_to_buy)}</b>${c.user_notes ? ' <span class="pill">updated with your notes</span>' : ''}<p>${esc(clean(c.verdict))}</p>${c.pitch_angle ? `<p><b>Pitch angle:</b> ${esc(clean(c.pitch_angle))}</p>` : ''}</div>
       ${lastResult ? decisionBar(c) : ''}
       <div class="tabs" role="tablist">
@@ -491,7 +560,7 @@ function download(name, text, type) {
 }
 // A leading quote stops spreadsheets from running text from the web as a formula.
 const cell = v => `"${String(v ?? '').replace(/^(?=[=+@\t\r]|-(?!\d))/, "'").replace(/"/g, '""')}"`;
-const accepted = r => r.companies.filter(c => c.review?.decision === 'accepted').flatMap(c => c.people.filter(p => p.saved).map(p => ({ c, p })));
+const accepted = r => r.companies.filter(c => !c.hidden && c.review?.decision === 'accepted').flatMap(c => c.people.filter(p => p.saved).map(p => ({ c, p })));
 
 // The same rows feed CSV and Excel: [header, ...rows].
 function table(what) {
@@ -502,13 +571,13 @@ function table(what) {
   }
   const keys = Object.keys(LABELS);
   const head = ['rank', 'name', 'domain', 'fit_score', 'tier', 'willingness_to_buy', ...keys, 'industry', 'location', 'size_band', ...Object.keys(FINANCIALS).flatMap(k => [k, `${k}_period`, `${k}_basis`, `${k}_entity`, `${k}_source`, `${k}_other_figures`]), 'buying_affinity', 'tech_budget_estimate', 'new_offering_budget_estimate', 'verdict', 'pitch_angle', 'growth_business', 'growth_technical', 'growth_play', 'product_solutions', 'product_extras', 'growth_levers', 'case_study', 'path_to_win', 'similar_companies', 'buying_signals', 'buying_functions', 'top_evidence'];
-  return [head, ...lastResult.companies.map(c => [c.rank_position, c.name, c.domain, c.fit_score, c.tier, c.willingness_to_buy, ...keys.map(k => c.score_breakdown[k]), c.industry, c.location, c.size_band, ...Object.keys(FINANCIALS).flatMap(k => { const f = c.financials[k]; return f ? [f.value, f.period, f.basis, f.entity, f.url, f.others.map(o => `${o.value} ${o.period} (${o.url})`).join(' | ')] : ['Unknown', '', '', '', '', '']; }), c.buying_capacity?.affinity || '', c.buying_capacity?.tech_budget || '', c.buying_capacity?.new_offering_budget || '', clean(c.verdict), clean(c.pitch_angle), (c.growth_business || []).map(clean).join(' | '), (c.growth_technical || []).map(clean).join(' | '), clean(c.growth_play || ''), (c.product_solutions || []).map(x => `${x.growth_point} -> ${x.how_product_helps}`).join(' | '), (c.product_extras || []).join(' | '), (c.growth_levers || []).map(clean).join(' | '), c.case_study ? `${c.case_study.name}: ${c.case_study.growth}. ${c.case_study.what_they_did} Implemented: ${(c.case_study.implemented || []).join('; ')} (${c.case_study.url})` : (c.peers || []).map(p => `${p.name}: ${p.what_they_did || p.edge} ${p.growth || ''} (${p.url})`).join(' | '), (c.path_to_win || []).map(clean).join(' | '), (c.similar_companies || []).join(' | '), c.buying_signals.map(b => clean(b.signal)).join(' | '), c.buying_functions.join(' | '), c.evidence.filter(e => e.status === 'verified').map(e => `"${e.quote}" (${e.url})`).join(' | ')])];
+  return [head, ...lastResult.companies.filter(c => !c.hidden).map(c => [c.rank_position, c.name, c.domain, c.fit_score, c.tier, c.willingness_to_buy, ...keys.map(k => c.score_breakdown[k]), c.industry, c.location, c.size_band, ...Object.keys(FINANCIALS).flatMap(k => { const f = c.financials[k]; return f ? [f.value, f.period, f.basis, f.entity, f.url, f.others.map(o => `${o.value} ${o.period} (${o.url})`).join(' | ')] : ['Unknown', '', '', '', '', '']; }), c.buying_capacity?.affinity || '', c.buying_capacity?.tech_budget || '', c.buying_capacity?.new_offering_budget || '', clean(c.verdict), clean(c.pitch_angle), (c.growth_business || []).map(clean).join(' | '), (c.growth_technical || []).map(clean).join(' | '), clean(c.growth_play || ''), (c.product_solutions || []).map(x => `${x.growth_point} -> ${x.how_product_helps}`).join(' | '), (c.product_extras || []).join(' | '), (c.growth_levers || []).map(clean).join(' | '), c.case_study ? `${c.case_study.name}: ${c.case_study.growth}. ${c.case_study.what_they_did} Implemented: ${(c.case_study.implemented || []).join('; ')} (${c.case_study.url})` : (c.peers || []).map(p => `${p.name}: ${p.what_they_did || p.edge} ${p.growth || ''} (${p.url})`).join(' | '), (c.path_to_win || []).map(clean).join(' | '), (c.similar_companies || []).join(' | '), c.buying_signals.map(b => clean(b.signal)).join(' | '), c.buying_functions.join(' | '), c.evidence.filter(e => e.status === 'verified').map(e => `"${e.quote}" (${e.url})`).join(' | ')])];
 }
 
 // A readable report to print or save as PDF: one section per company, then its accepted leads and their messages.
 function report(r) {
   const li = items => items?.length ? `<ul>${items.map(x => `<li>${esc(clean(x))}</li>`).join('')}</ul>` : '<p class="muted">None found.</p>';
-  const companies = r.companies.map(c => {
+  const companies = r.companies.filter(c => !c.hidden).map(c => {
     const leads = c.people.filter(p => p.saved);
     return `<section>
       <h2>${c.rank_position}. ${esc(c.name)} <span class="score">${c.fit_score} · ${esc(c.tier)}</span></h2>
@@ -575,7 +644,7 @@ function showFound() {
   $('#found-list').innerHTML = found.map((c, i) => `<li><input type="checkbox" value="${i}" checked aria-label="Select ${esc(c.name)}">
     <b>${esc(c.name)}${c.domain ? ` <a href="${safeUrl('https://' + c.domain)}" target="_blank" rel="noreferrer">${esc(c.domain)} ↗</a>` : ' <span class="mini">website not confirmed</span>'}</b>
     <p>${esc(c.why)}</p><p class="mini">found on <a href="${safeUrl(c.source)}" target="_blank" rel="noreferrer">${esc(host(c.source))}</a></p></li>`).join('');
-  $('#find-go').innerHTML = found.length ? 'Find 5 more <b>→</b>' : 'Find 5 companies <b>→</b>';
+  $('#find-go').innerHTML = found.length ? 'Find 5 more' : 'Find 5 companies';
   askClear(false); // a changed list closes any open "clear?" question
 }
 $('#find-go').onclick = async () => {
@@ -664,14 +733,17 @@ function chips(items) {
 const answerHtml = m => formatAnswer(m.text) + (m.sources?.length
   ? `<span class="mini">Web: ${m.sources.map(u => `<a href="${safeUrl(u)}" target="_blank" rel="noreferrer">${esc(host(u))}</a>`).join(' · ')}</span>` : '');
 
+const typing = label => `<span class="typing" role="status" aria-label="${esc(label)}"><i></i><i></i><i></i></span>`;
 async function pickCompany() {
   chatWith = null; $('#chat-form').hidden = true; $('#chat-change').hidden = true; chatLog.innerHTML = '';
   addMsg('bot', '<p>Which company should we dig into?</p>');
+  const wait = addMsg('bot', typing('Loading your researched companies'));
   try {
     const { companies } = await postJson('/api/chat/companies', {});
+    wait.remove();
     if (!companies.length) return addMsg('bot', '<p>No researched companies yet. Research one first, then ask about it here.</p>');
     companySearch(companies);
-  } catch (err) { addMsg('bot', `<p>${esc(err.message)}</p>`); }
+  } catch (err) { wait.innerHTML = `<p>${esc(err.message)}</p>`; }
 }
 
 // A search box instead of every company at once: the 3 most recent show until you type, then up to 6 matches.
@@ -697,15 +769,17 @@ function companySearch(companies) {
 async function chooseCompany(c) {
   chatWith = c; chatLog.innerHTML = '';
   $('#chat-change').hidden = false;
+  const wait = addMsg('bot', typing('Loading the conversation'));
   try {
     const data = await postJson('/api/chat', { run_id: c.run_id, company_id: c.company_id });
+    wait.remove();
     addMsg('bot', `<p>Okay, <b>${esc(data.name)}</b> (score ${esc(data.fit_score)}, ${esc(data.tier)}, ${esc(data.willingness_to_buy)} willingness to buy). What would you like to know?</p>`);
     for (const m of data.chat) addMsg(m.role === 'user' ? 'me' : 'bot', m.role === 'user' ? `<p>${esc(m.text)}</p>` : answerHtml(m));
     const fit = (data.fit_score ?? 0) >= 40;
     chips(['How can they grow their revenue?', 'Can our product do this for them?', fit ? 'Who should I contact first, and with what?' : 'What would change their mind about buying?',
       'What is their biggest objection, and how do I answer it?', 'Draft a 3-line opener for their decision maker.'].map(q => [q, () => sendQuestion(q)]));
     $('#chat-form').hidden = false; $('#chat-q').focus();
-  } catch (err) { addMsg('bot', `<p>${esc(err.message)}</p>`); chatWith = null; }
+  } catch (err) { wait.innerHTML = `<p>${esc(err.message)}</p>`; chatWith = null; }
 }
 
 async function sendQuestion(question) {
@@ -714,7 +788,7 @@ async function sendQuestion(question) {
   const go = $('#chat-go'), web = $('#chat-web').checked;
   chatLog.querySelectorAll('.chips').forEach(x => x.remove());
   addMsg('me', `<p>${esc(question)}</p>`);
-  const wait = addMsg('bot', `<span class="typing" role="status" aria-label="${web ? 'Searching the web and thinking' : 'Thinking'}"><i></i><i></i><i></i></span>${web ? ' <span class="mini">searching the web…</span>' : ''}`);
+  const wait = addMsg('bot', typing(web ? 'Searching the web and thinking' : 'Thinking') + (web ? ' <span class="mini">searching the web…</span>' : ''));
   go.disabled = true; $('#chat-q').value = ''; growInput();
   try {
     const data = await postJson('/api/chat', { run_id: chatWith.run_id, company_id: chatWith.company_id, question, web });
