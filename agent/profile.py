@@ -68,7 +68,7 @@ def profile_docx(p):
     doc.styles["Normal"].font.size = Pt(11)
     doc.add_heading(f"Company profile: {p.get('company') or 'your company'}", 0)
     made = datetime.fromisoformat(p["made_at"].replace("Z", "+00:00")).strftime("%d %b %Y")
-    note = doc.add_paragraph(f"Prepared by the Research Agent on {made} from: {', '.join(p['sources'])}. "
+    note = doc.add_paragraph(f"Prepared by Lead Researcher on {made} from: {', '.join(p['sources'])}. "
                              "This is what the agent understood about your company; it uses the product description below when researching prospects.")
     note.runs[0].font.color.rgb = RGBColor(0x63, 0x71, 0x6B)
 

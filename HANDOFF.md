@@ -1,4 +1,4 @@
-# Handoff: Account Fit Agent (Lead Research Agent)
+# Handoff: Lead Researcher
 
 Start here. README.md has the full detail on using the app, the pipeline, leads and the database.
 
@@ -38,6 +38,7 @@ python server.py         # http://localhost:3000 (set PORT=3001 if 3000 is taken
 | Key | Purpose |
 |---|---|
 | `LLM_PROVIDER` | AI provider for every call in the project: `anthropic` (default) or `openai`. No fallback between them. |
+| `AGENT_CONFIG_JSON` | Set by Flow. Its `harness_options` (provider `anthropic`/`openai`/`azure`, model, endpoint, prices) override `LLM_PROVIDER` and the model settings; Flow injects the matching key. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | **Required:** the key for the chosen provider. |
 | `CLAUDE_MODEL` / `OPENAI_MODEL` | Model for judgement (research, scoring, messages, notes, growth plans). Defaults `claude-sonnet-5-5` / `gpt-5`. |
 | `CHAT_MODEL` / `OPENAI_CHAT_MODEL` | Model for the chat assistant. Defaults `claude-haiku-5-5` / `gpt-5-mini`. |

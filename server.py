@@ -52,7 +52,7 @@ def reply(status, body):
 async def lifespan(_app):
     synced = await asyncio.to_thread(sync_db, LEADS_DIR)
     print(f"Database leads/leads.db: {synced} runs in sync")
-    print(f"Account Fit Agent running at http://localhost:{PORT}", flush=True)
+    print(f"Lead Researcher running at http://localhost:{PORT}", flush=True)
     cleaner = asyncio.create_task(retention_loop())
     yield
     cleaner.cancel()

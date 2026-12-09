@@ -1,4 +1,4 @@
-# Test report: Account Fit Agent
+# Test report: Lead Researcher
 
 Date: 26 Nov 2026 · Tested on Windows 11, Python 3.12, local server on port 3000.
 

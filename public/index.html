@@ -3,78 +3,161 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>Account Fit Agent</title>
+  <title>Lead Researcher</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css"/>
 </head>
 <body>
 <div id="busy" class="busy" role="status" aria-live="polite" hidden><span class="spin" aria-hidden="true"></span><span id="busy-text">Loading…</span></div>
-<main>
-  <section class="hero">
-    <span class="eyebrow">Lead research</span>
-    <h1>Will they buy? Know before you reach out.</h1>
-    <p>Name the companies you're targeting and describe what you sell. Each company is researched and scored on fit and likelihood to buy, with a plan for how your product could help it grow. Every claim links to a quote from its source.</p>
-  </section>
+<div class="app">
 
-  <div class="engine">
-    <label for="search-engine">Search depth</label>
-    <select id="search-engine">
-      <option value="normal">Standard: a quick overview of each company</option>
-      <option value="deep">Deep: full research with richer evidence and figures (recommended)</option>
-    </select>
-  </div>
-
-  <div class="modes" role="tablist">
-    <button type="button" role="tab" data-mode="research" aria-selected="true">Research companies</button>
-    <button type="button" role="tab" data-mode="find" aria-selected="false">Find companies</button>
-  </div>
-
-  <section class="panel" id="find" hidden>
-    <label class="wide">Ideal customer profile <span>Who you sell to: industry, location, company size and business model.</span>
-      <textarea id="icp" placeholder="e.g. SaaS companies in Bengaluru with 50–500 employees selling to enterprises"></textarea></label>
-    <p><button type="button" id="find-go">Find 5 companies</button></p>
-    <div id="find-status" class="mini" aria-live="polite"></div>
-    <div id="found" hidden>
-      <ul id="found-list"></ul>
-      <p class="found-actions"><button type="button" id="found-research">Research selected</button> <button type="button" class="alt-button" id="found-copy">Copy selected</button> <button type="button" class="alt-button" id="found-clear">Clear suggestions</button></p>
-      <div id="clear-confirm" class="confirm-bar" role="alert" hidden><span id="clear-question"></span><button type="button" class="danger" id="clear-yes">Yes, clear</button><button type="button" class="alt-button" id="clear-no">Cancel</button></div>
+  <main class="root">
+    <div class="hd">
+      <span class="ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+      <div class="idn grow">
+        <h1>Lead Researcher</h1>
+        <div class="meta"><span class="st"><i></i>Active</span><span class="lv">Marketing</span><span id="hd-meta">Researches companies, scores fit, finds Director+ contacts and drafts outreach</span></div>
+      </div>
+      <div class="act hd-act"><button type="button" id="chat-open" class="btn p" aria-controls="chat" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Ask about a company</button></div>
     </div>
-  </section>
 
-  <section class="panel" id="research">
-    <form id="run-form">
-      <label class="wide">Companies to research <span>One per line. Add the website after a comma if the name could mean more than one company.</span>
-        <textarea name="companies" required autofocus placeholder="Razorpay&#10;Zoho, zoho.com&#10;Swiggy"></textarea></label>
-      <label class="wide">Your product <span>What you sell and the problem it solves.</span><textarea name="product" id="product" placeholder="e.g. AI voice agent that automates inbound support calls"></textarea></label>
-      <label>Or your website <span>Optional. Read to understand what you sell.</span><input name="product_url" inputmode="url" placeholder="e.g. yourcompany.com"></label>
-      <div class="upload" role="group" aria-labelledby="upload-title"><span id="upload-title">Or decks and documents</span> <span class="hint">Optional. Up to 3 files about your company or product: PDF, PPTX, DOCX or text, 10 MB each.</span>
-        <input type="file" id="product-file" accept=".pdf,.pptx,.docx,.txt,.md" multiple hidden>
-        <span class="file-row"><button type="button" class="alt-button" id="product-file-add">Choose files</button> <span class="mini" id="file-note" aria-live="polite">No files chosen</span></span>
-        <ul class="file-list" id="file-list"></ul></div>
-      <p class="wide profile-row"><button type="button" class="alt-button" id="profile-go">Download company profile</button> <span class="mini">A Word summary of what was understood about your company from the details above.</span> <span id="profile-status" class="mini" aria-live="polite"></span></p>
-      <label class="wide">Ideal customer <span>Optional.</span><textarea name="criteria" id="criteria" placeholder="e.g. B2B or consumer companies with 200–5,000 staff and a large support team, India or US"></textarea></label>
-      <label class="check wide"><input type="checkbox" name="fresh" value="1"> Refresh companies researched in the last 7 days <span>(otherwise the earlier research is reused)</span></label>
-      <button>Research companies</button>
-    </form>
-    <div id="status" aria-live="polite"></div>
-    <ul id="progress" class="progress" aria-label="Research progress" hidden></ul>
-    <ol id="log" hidden></ol>
-  </section>
+    <nav class="tbar" aria-label="Lead Researcher pages">
+      <div class="atabs" role="tablist">
+        <button type="button" class="atab" role="tab" data-view="research" aria-selected="true">Research</button>
+        <button type="button" class="atab" role="tab" data-view="results" aria-selected="false">Results <span class="atn" id="n-results">0</span></button>
+        <button type="button" class="atab" role="tab" data-view="outreach" aria-selected="false">Outreach <span class="atn" id="n-outreach">0</span></button>
+      </div>
+      <div class="tbr" data-tools="research">
+        <label class="hint" for="search-engine">Search depth</label>
+        <div class="inp engine-inp"><select id="search-engine">
+          <option value="normal">Standard: a quick overview of each company</option>
+          <option value="deep">Deep: full research with richer evidence and figures (recommended)</option>
+        </select></div>
+      </div>
+      <div class="tbr" data-tools="results outreach" hidden>
+        <label class="hint" for="dl-what" id="dl-what-label">Download</label>
+        <div class="inp dl-what-inp" id="dl-what-wrap"><select id="dl-what"><option value="companies">Company research</option><option value="leads">Accepted leads</option></select></div>
+        <div class="inp dl-format-inp"><select id="dl-format" aria-label="Format"><option value="xlsx">Excel</option><option value="pdf">PDF report</option><option value="csv">CSV</option><option value="json">JSON</option></select></div>
+        <button type="button" class="btn" id="dl-go"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span id="dl-go-label">Download</span></button>
+      </div>
+    </nav>
 
-  <section id="results" hidden>
-    <div class="results-head">
-      <div><span class="eyebrow">Account assessments</span><h2 id="results-title"></h2><p id="results-meta"></p></div>
-      <div class="actions"><label class="inline-select">What <select id="dl-what"><option value="companies">Company research</option><option value="leads">Accepted leads</option></select></label>
-        <label class="inline-select">Format <select id="dl-format"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF report</option><option value="csv">CSV</option><option value="json">JSON (all data)</option></select></label>
-        <button type="button" id="dl-go">Download</button></div>
-    </div>
-    <div id="cards"></div>
-  </section>
-</main>
-<button type="button" id="chat-open" class="chat-fab" aria-controls="chat" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Ask about a company</button>
+    <!-- Research: find companies on top, research below, progress on the right -->
+    <section data-view-panel="research">
+      <section class="cc" id="find" aria-label="Find companies">
+        <div><h2>Find companies</h2><p class="sub">Not sure who to research? Describe the companies you want and get 5 real ones with a reason each.</p></div>
+        <div class="find-row">
+          <textarea id="icp" class="ta" rows="2" aria-label="Describe the companies you want" placeholder="e.g. SaaS companies in Bengaluru with 50–500 staff"></textarea>
+          <button type="button" class="btn" id="find-go">Suggest 5 companies</button>
+        </div>
+        <div id="find-status" class="hint" aria-live="polite"></div>
+        <div id="found" hidden>
+          <ul id="found-list"></ul>
+          <div class="act found-actions"><button type="button" class="btn sm" id="found-research">Send to research below</button><button type="button" class="btn sm" id="found-copy">Copy</button><button type="button" class="btn sm" id="found-clear">Clear</button></div>
+          <div id="clear-confirm" class="confirm-bar" role="alert" hidden><span id="clear-question"></span><button type="button" class="btn sm p" id="clear-yes">Yes, clear</button><button type="button" class="btn sm" id="clear-no">Cancel</button></div>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="cc" id="research" aria-label="Research companies">
+          <div><h2>Research companies</h2><p class="sub">Say what you sell and name the companies. Every claim comes back with a quote from a page that was read.</p></div>
+          <form id="run-form">
+            <div class="fld">
+              <label class="lab" for="companies">Companies to research</label>
+              <textarea id="companies" name="companies" class="ta" rows="5" required autofocus placeholder="Razorpay&#10;Zoho, zoho.com&#10;Swiggy"></textarea>
+              <span class="hint">One per line. Add a domain after a comma if the name is ambiguous.</span>
+            </div>
+            <hr class="sep">
+            <div class="fld">
+              <span class="lab">Your product</span>
+              <span class="hint">Use any of the three; they are read together to describe what you sell.</span>
+            </div>
+            <div class="fld">
+              <label class="lab light" for="product">Describe it</label>
+              <textarea name="product" id="product" class="ta" rows="3" placeholder="e.g. AI voice agent that automates inbound support calls"></textarea>
+            </div>
+            <div class="fld">
+              <label class="lab light" for="product-url">Your website</label>
+              <div class="inp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg><input id="product-url" name="product_url" inputmode="url" placeholder="https://yourcompany.com"></div>
+            </div>
+            <div class="fld upload" role="group" aria-labelledby="upload-title">
+              <span class="lab light inline" id="upload-title">Decks or documents <span class="opt">(up to 3 · PDF, PPTX, DOCX, TXT · 10 MB each)</span></span>
+              <input type="file" id="product-file" accept=".pdf,.pptx,.docx,.txt,.md" multiple hidden>
+              <div class="drop">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+                <span class="drop-text" id="file-note" aria-live="polite">No files chosen</span>
+                <button type="button" class="btn sm" id="product-file-add">Choose files</button>
+              </div>
+              <ul class="file-list" id="file-list"></ul>
+            </div>
+            <div class="fld profile-fld">
+              <div class="act">
+                <button type="button" class="btn" id="profile-go" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Preview my company profile (Word)</button>
+                <span id="profile-status" class="hint" aria-live="polite"></span>
+              </div>
+            </div>
+            <div class="fld">
+              <label class="lab light inline" for="criteria">Ideal customer <span class="opt">(optional)</span></label>
+              <textarea name="criteria" id="criteria" class="ta" rows="2" placeholder="e.g. B2B companies with 200–5,000 staff and a large support team, India or US"></textarea>
+            </div>
+            <div class="foot">
+              <label class="ck"><input type="checkbox" name="fresh" value="1">Research again <span class="hint">(ignore results from the last 7 days)</span></label>
+              <span class="grow"></span>
+              <button type="submit" class="btn p" id="run-go"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Research companies</button>
+            </div>
+          </form>
+        </section>
+
+        <div class="col">
+          <section class="cc run-card" aria-label="Research progress">
+            <div class="rh"><h3 id="run-title">Research status</h3><span class="ctag info" id="run-count" hidden></span></div>
+            <div class="pbar" id="run-pbar" hidden><i id="run-bar"></i></div>
+            <div id="status" aria-live="polite">Nothing running yet. Each company appears in Results as soon as it is done.</div>
+            <ul id="progress" class="progress" aria-label="Research progress" hidden></ul>
+            <details class="run-log"><summary>Activity log</summary><ol id="log"></ol></details>
+            <span class="hint">You can leave this page; results land in the Results tab.</span>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results: company list on the left, the chosen company on the right -->
+    <section data-view-panel="results" hidden>
+      <div id="results">
+        <div class="results-head"><h2 id="results-title" class="results-title"></h2><p id="results-meta" class="hint"></p></div>
+        <div class="rg">
+          <section class="cc list" aria-label="Researched companies">
+            <div class="list-tools">
+              <div class="inp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input id="co-q" aria-label="Filter companies" placeholder="Filter companies"></div>
+              <div class="chips flat" id="co-chips"></div>
+            </div>
+            <div id="co-rows"></div>
+          </section>
+          <div id="cards" class="dcol"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Outreach: accepted leads on the left, the chosen lead's messages on the right -->
+    <section data-view-panel="outreach" hidden id="view-outreach">
+      <div class="og">
+        <section class="cc" aria-label="Accepted leads">
+          <div class="lead-tools">
+            <div class="inp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input id="lead-q" aria-label="Filter leads" placeholder="Filter by name, role or company"></div>
+            <div class="chips flat" id="lead-chips"></div>
+          </div>
+          <div class="tw" id="lead-table"></div>
+          <span class="hint">Accept or reject leads in Results › company › Leads. Accepted ones appear here.</span>
+        </section>
+        <section class="cc" id="lead-detail" aria-label="Messages"></section>
+      </div>
+    </section>
+  </main>
+</div>
+
 <aside id="chat" class="chat" aria-label="Research assistant" hidden>
-  <header><span class="chat-avatar" aria-hidden="true">AI</span><div class="chat-title"><b>Research assistant</b><span>Answers from your research</span></div><button type="button" class="chat-change" id="chat-change" hidden>Change company</button><button type="button" id="chat-close" class="chat-x" aria-label="Close">×</button></header>
+  <header><span class="chat-avatar" aria-hidden="true">AI</span><div class="chat-title"><b id="chat-name">Research assistant</b><span id="chat-sub">Answers from your research</span></div><button type="button" class="chat-change" id="chat-change" hidden>Change company</button><button type="button" id="chat-close" class="chat-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></header>
   <div id="chat-log" class="chat-log" aria-live="polite"></div>
   <form id="chat-form" hidden>
     <div class="chat-input"><textarea id="chat-q" rows="1" placeholder="Ask anything about this company…" aria-label="Your question"></textarea><button id="chat-go" aria-label="Send"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>

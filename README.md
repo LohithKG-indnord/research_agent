@@ -1,4 +1,4 @@
-# Account Fit Agent
+# Lead Researcher
 
 Say what you sell and name the companies you want to sell to. For each company the agent researches the web and tells you several things:
 
@@ -96,7 +96,7 @@ Score weights (`WEIGHTS` in `agent/pipeline.py`): has the problem 30, profile fi
 
 **Reading websites.** The agent reads public pages the way a well-behaved crawler does:
 
-- It names itself honestly (`AccountFitAgent/1.0`, plus `CRAWLER_CONTACT` from `.env`) and never pretends to be a browser.
+- It names itself honestly (`LeadResearcher/1.0`, plus `CRAWLER_CONTACT` from `.env`) and never pretends to be a browser.
 - It obeys each site's `robots.txt` (RFC 9309): pages a site disallows are never requested. A site whose `robots.txt` returns a server error is not read at all. A missing `robots.txt` means no rules. Rules are cached for up to 24 hours.
 - It waits at least 1 second between requests to the same site, or longer if the site's `Crawl-delay` asks. A site asking for more than 10 seconds is skipped.
 - A "429 slow down" reply is not retried.
@@ -106,6 +106,7 @@ Score weights (`WEIGHTS` in `agent/pipeline.py`): has the problem 30, profile fi
 **Claude.**
 
 - `LLM_PROVIDER` picks the AI provider for every call in the project: `anthropic` (default) or `openai`. There is no fallback between them.
+- **Inside Flow** the platform decides instead: the agent reads Flow's `AGENT_CONFIG_JSON` (`harness`, `harness_options`: provider, model, Azure endpoint, prices) and the key Flow injects (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `AZURE_OPENAI_API_KEY`), exactly as Flow's own agents do. Every call (research, rerank, chat) then uses the org's one model. Bedrock is not supported.
 - `CLAUDE_MODEL` makes the judgement calls (research, scoring, messages, notes, growth plans). Default `claude-sonnet-5-5` (Claude Sonnet 5.5). Under OpenAI: `OPENAI_MODEL` (default `gpt-5`).
 - `CHAT_MODEL` answers chat questions (default `claude-haiku-5-5`). Under OpenAI: `OPENAI_CHAT_MODEL` (default `gpt-5-mini`).
 - Calls use structured JSON output. If a schema is refused as "too large", the call falls back to a plain prompt.

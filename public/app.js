@@ -34,6 +34,32 @@ engineSelect.addEventListener('change', () => { try { localStorage.setItem('sear
 
 let lastResult = null;
 const live = [];
+let view = 'research', dlBefore = null;
+const shownCompanies = () => (lastResult ? lastResult.companies : live).filter(c => !c.hidden);
+function showView(v) {
+  view = v;
+  document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-selected', b.dataset.view === v));
+  document.querySelectorAll('[data-view-panel]').forEach(p => { p.hidden = p.dataset.viewPanel !== v; });
+  document.querySelectorAll('[data-tools]').forEach(x => { x.hidden = !x.dataset.tools.split(' ').includes(v); });
+  // Outreach downloads only the accepted leads; Results offers both.
+  $('#dl-what-wrap').hidden = $('#dl-what-label').hidden = v === 'outreach';
+  if (v === 'outreach') { dlBefore ??= $('#dl-what').value; $('#dl-what').value = 'leads'; }
+  else if (dlBefore) { $('#dl-what').value = dlBefore; dlBefore = null; } // back to what Results had
+  $('#dl-go-label').textContent = v === 'outreach' ? 'Download accepted leads' : 'Download';
+  if (v === 'outreach') renderOutreach();
+  updateHeader();
+}
+function updateHeader() {
+  const companies = shownCompanies(), leads = lastResult ? accepted(lastResult) : [];
+  $('#n-results').textContent = companies.length;
+  $('#n-outreach').textContent = leads.length;
+  const product = lastResult?.campaign?.icp?.product || '';
+  $('#hd-meta').textContent = view === 'results' && companies.length
+    ? `${companies.length} compan${companies.length === 1 ? 'y' : 'ies'} researched${product ? ` · Product: ${product.length > 70 ? product.slice(0, 70) + '…' : product}` : ''}`
+    : view === 'outreach' ? `${leads.length} accepted lead${leads.length === 1 ? '' : 's'} at ${new Set(leads.map(x => x.c.id)).size} compan${new Set(leads.map(x => x.c.id)).size === 1 ? 'y' : 'ies'} · Director level and above only`
+    : 'Researches companies, scores fit, finds Director+ contacts and drafts outreach';
+}
+document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => showView(b.dataset.view); });
 let config = { people: [], max_people: 5 };
 
 fetch('/api/config').then(r => r.json()).then(async c => {
@@ -42,6 +68,7 @@ fetch('/api/config').then(r => r.json()).then(async c => {
   const latest = await fetch('/api/latest').then(r => r.json());
   if (/^named-v([3-9]|\d{2,})$/.test(latest?.run?.prompt_version || '') &&!live.length && !lastResult && !form.querySelector('button:not([type=button])').disabled) { lastResult = latest; renderResult(latest); }
   if (c.product) $('#product').value = c.product;
+  profileReady();
   if (c.criteria) $('#criteria').value = c.criteria;
   setEngines(c.engines);
   if (!c.ready) status.textContent = 'Research is not available yet: the server is not fully set up. Ask your administrator.';
@@ -58,6 +85,7 @@ function showFiles(note) {
   fileAdd.disabled = chosenFiles.length >= MAX_FILES;
   fileAdd.textContent = chosenFiles.length ? 'Add more files' : 'Choose files';
   fileNote.textContent = note || (chosenFiles.length ? `${chosenFiles.length} of ${MAX_FILES} files` : 'No files chosen');
+  profileReady();
 }
 fileAdd.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
@@ -88,6 +116,14 @@ async function formBody() {
   return body;
 }
 
+// The profile reads the three product inputs above it, so it is offered only once one of them is filled.
+const PROFILE_HINT = 'Check how your company is understood before you research: a Word summary of what you sell, who buys it and your proof points.';
+function profileReady(note) {
+  const ready = !!($('#product').value.trim() || $('#product-url').value.trim() || chosenFiles.length);
+  $('#profile-go').disabled = !ready;
+  $('#profile-status').textContent = note || (ready ? PROFILE_HINT : 'Fill in at least one of the three above to preview your company profile.');
+}
+['#product', '#product-url'].forEach(s => $(s).addEventListener('input', () => profileReady()));
 // Download what the agent understood about the user's own company, as a Word file.
 $('#profile-go').onclick = async () => {
   const say = $('#profile-status'), button = $('#profile-go');
@@ -99,14 +135,14 @@ $('#profile-go').onclick = async () => {
     a.click(); URL.revokeObjectURL(a.href);
     say.textContent = 'Profile downloaded.';
   } catch (err) { say.textContent = err.message; }
-  button.disabled = false;
+  profileReady(say.textContent);
 };
 
 form.addEventListener('submit', async e => {
   e.preventDefault();
   const button = form.querySelector('button:not([type=button])');
   button.disabled = true; live.length = 0; lastResult = null; progress.clear();
-  log.replaceChildren(); log.hidden = false; $('#results').hidden = true;
+  log.replaceChildren(); $('#results').hidden = true;
   status.textContent = 'Starting…'; status.className = 'running';
   setBusy(1); // fetch() returns when the stream starts; the run is busy until the stream ends
   try {
@@ -131,6 +167,7 @@ form.addEventListener('submit', async e => {
   }
 });
 
+const progressBar = () => setTimeout(() => progress.bar());
 // One row per company in the run: researching (spinner), done (tick) or failed (cross), from the run's own events.
 const progress = (() => {
   const ul = $('#progress'), rows = new Map();
@@ -144,9 +181,9 @@ const progress = (() => {
     }
     return rows.get(name);
   };
-  const set = (name, cls, text) => { const li = row(name); li.className = cls; li.querySelector('.state').textContent = text; };
+  const set = (name, cls, text) => { const li = row(name); li.className = cls; li.querySelector('.state').textContent = text; progressBar(); };
   return {
-    clear() { rows.clear(); ul.replaceChildren(); ul.hidden = true; },
+    clear() { rows.clear(); ul.replaceChildren(); ul.hidden = true; progressBar(); },
     log(message) {
       const m = /^\[(.+?)\] (.*)$/.exec(message);
       if (!m) return;
@@ -157,6 +194,13 @@ const progress = (() => {
     // The stream ended: anything still marked as running was cut off.
     finish() { rows.forEach((li, name) => { if (li.matches('.running')) set(name, 'failed', 'stopped before it finished'); }); },
     counts() { const all = [...rows.values()]; return { total: all.length, left: all.filter(li => li.matches('.running')).length }; },
+    bar() {
+      const { total, left } = this.counts();
+      $('#run-pbar').hidden = $('#run-count').hidden = !total;
+      $('#run-count').textContent = `${total - left} of ${total}`;
+      $('#run-bar').style.width = `${total ? Math.round(100 * (total - left) / total) : 0}%`;
+      $('#run-title').textContent = left ? 'Researching' : total ? 'Research finished' : 'Research status';
+    },
   };
 })();
 
@@ -171,7 +215,7 @@ function handle(ev) {
     $('#results-title').textContent = `Research in progress: ${live.length} of ${total} done`;
     $('#results-meta').textContent = left ? `Still researching ${left} compan${left === 1 ? 'y' : 'ies'}; their cards appear here when ready.` : 'Finishing up…';
   }
-  else if (ev.type === 'result') { lastResult = ev.result; renderResult(ev.result); }
+  else if (ev.type === 'result') { lastResult = ev.result; renderResult(ev.result); showView('results'); }
   else if (ev.type === 'error') { status.textContent = `Error: ${ev.message}`; addLog(ev.message, 'error'); }
 }
 
@@ -289,7 +333,7 @@ function leadsList(c) {
   const shown = all ? c.people : c.people.filter(isNew);
   const people = shown.map(p => `<li data-lead-id="${esc(p.id)}" class="${p.saved === false ? 'dropped' : ''}">${typeof p.saved === 'boolean'
       ? `${decided(p.saved ? 'accepted' : 'rejected', '')} <button type="button" class="lead switch" data-person="${esc(p.id)}" data-lead="${p.saved ? 'reject' : 'accept'}">${p.saved ? 'Reject' : 'Accept'}</button>`
-      : `<button type="button" class="lead" data-person="${esc(p.id)}" data-lead="accept">Accept</button> <button type="button" class="lead" data-person="${esc(p.id)}" data-lead="reject">Reject</button>`} <b>${esc(p.name)}</b> ${esc(p.title)} ${p.email ? `<a href="mailto:${encodeURIComponent(p.email)}">${esc(p.email)}</a>` : '<span class="mini">no email</span>'} <span class="pill ${p.status === 'verified' ? 'verified' : 'inferred'}">${esc(p.status)}</span>${p.profile_url ? ` <a href="${profileUrl(p)}" target="_blank" rel="noreferrer">${/linkedin\.com/i.test(p.profile_url) ? 'LinkedIn' : 'profile'}</a>` : ` <a href="${linkedinSearch(p, c)}" target="_blank" rel="noreferrer">find on LinkedIn</a>`} <span class="mini">${esc(p.source)}${p.from_run ? ' · from an earlier run' : isNew(p) ? '' : ' · earlier lookup'}</span>${p.saved ? ' <span class="mini">· message in the Messages tab</span>' : ''} <button type="button" class="link-button" data-forget="${esc(p.id)}" title="Erase this person from every run and the database, and never look them up again">Delete &amp; don't contact</button></li>`).join('');
+      : `<button type="button" class="lead" data-person="${esc(p.id)}" data-lead="accept">Accept</button> <button type="button" class="lead" data-person="${esc(p.id)}" data-lead="reject">Reject</button>`} <b>${esc(p.name)}</b> ${esc(p.title)} ${p.email ? `<a href="mailto:${encodeURIComponent(p.email)}">${esc(p.email)}</a>` : '<span class="mini">no email</span>'} <span class="pill ${p.status === 'verified' ? 'verified' : 'inferred'}">${esc(p.status)}</span>${p.profile_url ? ` <a href="${profileUrl(p)}" target="_blank" rel="noreferrer">${/linkedin\.com/i.test(p.profile_url) ? 'LinkedIn' : 'profile'}</a>` : ` <a href="${linkedinSearch(p, c)}" target="_blank" rel="noreferrer">find on LinkedIn</a>`} <span class="mini">${esc(p.source)}${p.from_run ? ' · from an earlier run' : isNew(p) ? '' : ' · earlier lookup'}</span>${p.saved ? ' <span class="mini">· messages in Outreach</span>' : ''} <button type="button" class="link-button" data-forget="${esc(p.id)}" title="Erase this person from every run and the database, and never look them up again">Delete &amp; don't contact</button></li>`).join('');
   return `<div class="review">
     ${c.people_error ? `<p class="mini warn">Lead lookup failed: ${esc(c.people_error)}</p>` : ''}
     ${decision === 'accepted' ? `<label>Job titles <span>Optional. Separate titles with commas, or leave empty to use the suggested buyers. Only Director level and above is kept.</span><input class="titles" placeholder="${esc((c.buyer_titles || []).join(', ') || 'e.g. Chief Operating Officer, CTO, VP Operations')}"/></label>
@@ -307,15 +351,28 @@ $('#cards').addEventListener('change', e => {
   renderCards(lastResult.companies);
 });
 
-$('#cards').addEventListener('click', async e => {
+// One click handler for both the company detail (Results) and the lead messages (Outreach).
+async function onCardClick(e) {
   const tool = e.target.closest('[data-copy], [data-send]');
   if (tool) return messageTool(tool);
+  const go = e.target.closest('[data-goto]');
+  if (go) return showView(go.dataset.goto);
+  const seg = e.target.closest('[data-seg]');
+  if (seg) { // Email / LinkedIn note / Follow-up: one shown at a time, all kept in the page so Copy and Rewrite see them
+    const li = seg.closest('li'); segOf[li.dataset.leadId] = seg.dataset.seg;
+    li.querySelectorAll('[data-seg]').forEach(b => { const on = b === seg; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    li.querySelectorAll('[data-pane]').forEach(x => { x.hidden = x.dataset.pane !== seg.dataset.seg; });
+    return;
+  }
+  const pick = e.target.closest('[data-lead-pick]');
+  if (pick) { leadSel = pick.dataset.leadPick; return renderOutreach(); }
   const tab = e.target.closest('[data-tab]');
   if (tab) { // switch tabs in place, so the page doesn't jump
     const card = tab.closest('.card');
     tabs[card.dataset.id] = tab.dataset.tab;
     card.querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', t === tab));
     card.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== tab.dataset.tab; });
+    tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // keep the open tab in view when the row scrolls sideways
     return; // opening a tab never calls Claude: paid steps start from their own button
   }
   const view = e.target.closest('[data-leads-view]');
@@ -334,8 +391,8 @@ $('#cards').addEventListener('click', async e => {
   if (alt) { // research the company the user meant instead
     $('#run-form [name=companies]').value = alt.dataset.alt;
     if ('fresh' in alt.dataset) $('#run-form [name=fresh]').checked = true;
-    showMode('research');
-    $('#run-form').scrollIntoView({ behavior: 'smooth' });
+    showView('research');
+    $('#research').scrollIntoView({ behavior: 'smooth' });
     return;
   }
   const erase = e.target.closest('[data-forget]');
@@ -363,7 +420,9 @@ $('#cards').addEventListener('click', async e => {
     say.textContent = err.message;
     box.querySelectorAll('button').forEach(b => { b.disabled = false; });
   }
-});
+}
+$('#cards').addEventListener('click', onCardClick);
+$('#view-outreach').addEventListener('click', onCardClick);
 
 // GDPR erasure + objection: the first click asks, the second deletes the person everywhere and blocks future lookups.
 // × on a card removes the company from the results (saved, so it stays removed after a reload); Undo / Restore all brings them back.
@@ -478,81 +537,203 @@ async function writeGrowth(id, again = false) {
   if (lastResult === run) renderCards(run.companies);
 }
 
+// ---------- Results: company list on the left, the chosen company on the right ----------
+let selected = null, coFilter = 'all';
+const statusOf = c => c.review?.decision === 'accepted' ? 'accepted' : c.review?.decision === 'rejected' ? 'rejected' : 'review';
+const STATUS = { accepted: ['ok', 'Accepted'], rejected: ['bad', 'Rejected'], review: ['', 'To review'] };
+const scoreClass = s => s >= 60 ? 'g' : s >= 40 ? 'w' : 'a';
+// What each tier means, so the tag under the tier name adds to it instead of repeating it.
+const TIER_TAG = { Priority: ['ok', 'Strong fit · 75+'], Qualified: ['ok', 'Good fit · 60–74'], Nurture: ['warn', 'Possible fit · 40–59'], Disqualify: ['bad', 'Weak fit · below 40'] };
+const icon = { check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16a36a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#b07a1e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>',
+  tick: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' };
+const bullets = (items, ordered) => items?.length ? `<${ordered ? 'ol' : 'ul'} class="b">${items.map(x => `<li>${esc(clean(x))}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '<p class="hint">None found.</p>';
+
+function renderList() {
+  const companies = shownCompanies(), q = $('#co-q').value.trim().toLowerCase();
+  const count = s => companies.filter(c => s === 'all' || statusOf(c) === s).length;
+  $('#co-chips').innerHTML = [['all', 'All'], ['review', 'To review'], ['accepted', 'Accepted'], ['rejected', 'Rejected']]
+    .map(([k, label]) => `<button type="button" class="chip${coFilter === k ? ' on' : ''}" data-co-filter="${k}" aria-pressed="${coFilter === k}">${label} ${count(k)}</button>`).join('');
+  const rows = companies.filter(c => (coFilter === 'all' || statusOf(c) === coFilter) && (!q || `${c.name} ${c.domain || ''}`.toLowerCase().includes(q)));
+  $('#co-rows').innerHTML = rows.length ? rows.map(c => { const [cls, label] = STATUS[statusOf(c)];
+    return `<button type="button" class="co${c.id === selected ? ' on' : ''}" data-pick="${esc(c.id)}" aria-pressed="${c.id === selected}"><span class="sc ${scoreClass(c.fit_score)}">${c.fit_score}</span><span class="co-name"><b>${esc(c.name)}</b><small>${esc(c.tier)}</small></span><span class="ctag ${cls}">${label}</span></button>`; }).join('')
+    : `<p class="hint empty">${companies.length ? 'No company matches this filter.' : 'No companies researched yet. Start in the Research tab.'}</p>`;
+}
+$('#co-q').addEventListener('input', renderList);
+$('#co-chips').addEventListener('click', e => { const b = e.target.closest('[data-co-filter]'); if (b) { coFilter = b.dataset.coFilter; renderList(); } });
+$('#co-rows').addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) { selected = b.dataset.pick; renderCards(lastResult ? lastResult.companies : live); } });
+
 function renderCards(companies) {
   $('#results').hidden = false;
-  const removed = companies.filter(c => c.hidden);
+  const visible = companies.filter(c => !c.hidden), removed = companies.filter(c => c.hidden);
+  if (!visible.some(c => c.id === selected)) selected = visible[0]?.id ?? null;
+  renderList();
+  const researched = lastResult?.campaign?.generated_at;
   $('#cards').innerHTML = (removed.length ? `<p class="removed-bar" role="status">Removed from these results: ${removed.map(c => esc(c.name)).join(', ')}. <button type="button" class="alt" data-restore>${removed.length === 1 ? 'Undo' : 'Restore all'}</button></p>` : '')
-    + companies.filter(c => !c.hidden).map((c, i) => {
+    + (visible.length ? '' : '<section class="cc empty-detail"><h3>No company selected</h3><p class="hint">Research companies in the Research tab; each one appears here when it is done.</p></section>')
+    + visible.map(c => {
     const verified = c.evidence.filter(e => e.status === 'verified').length;
     const inferred = c.evidence.length - verified;
     const hasGrowth = c.growth_play || c.growth_business?.length || c.path_to_win?.length;
     const growth = lastResult || hasGrowth; // during a run there's nothing to write it from yet
-    const growthWait = c.growth_error ? `<p class="mini warn">Couldn't write the growth plan: ${esc(c.growth_error)}</p><p><button type="button" class="alt-button" data-growth>Try again</button></p>`
+    const growthWait = c.growth_error ? `<p class="hint warn">Couldn't write the growth plan: ${esc(c.growth_error)}</p><p><button type="button" class="btn" data-growth>Try again</button></p>`
       : pendingGrowth.has(c.id) ? `<div class="loading" role="status"><span class="spinner" aria-hidden="true"></span><div><b>Writing the growth plan and recommendation…</b><p class="mini">Usually 20–60 seconds · <span data-elapsed="${pendingGrowth.get(c.id)}">0s</span></p></div></div>`
       : cta('Growth plan & recommendation', 'Business and technical ways this company could grow, and how your product helps it get there.', 'Write growth plan', 'data-growth-start', 'Writes both tabs');
-    const shown = ['overview', 'financials', ...(growth ? ['growth', 'recommend'] : []), ...(lastResult ? ['notes', 'leads', 'messages'] : []), 'evidence']; // no leads tab while a run is in progress
+    const shown = ['overview', 'financials', ...(growth ? ['growth', 'recommend'] : []), ...(lastResult ? ['notes', 'leads'] : []), 'evidence']; // no leads tab while a run is in progress
     const tab = shown.includes(tabs[c.id]) ? tabs[c.id] : 'overview';
-    const tabButton = (id, label) => `<button type="button" role="tab" data-tab="${id}" aria-selected="${tab === id}">${label}</button>`;
-    const panel = (id, html) => `<div data-panel="${id}" ${tab === id ? '' : 'hidden'}>${html}</div>`;
-    return `<article class="card" data-id="${esc(c.id)}">
-      <header>
-        ${lastResult ? `<button type="button" class="card-x" data-hide aria-label="Remove ${esc(c.name)} from the results" title="Remove from results">×</button>` : ''}
-        <div class="rank">${i + 1}</div>
-        <div class="title"><h3>${esc(c.name)}</h3><a href="${safeUrl(c.website)}" target="_blank" rel="noreferrer">${esc(c.domain)} ↗</a>
-          ${c.identity_confidence !== 'high' ? `<span class="pill inferred">${esc(c.identity_confidence)} confidence this is “${esc(c.input_name)}”</span>` : ''}
-          ${c.alternatives?.length ? `<p class="mini">Not the company you meant? Research instead: ${c.alternatives.map(a => `<button type="button" class="alt" data-alt="${esc(`${a.name}, ${a.domain}`)}">${esc(a.name)} (${esc(a.domain)})</button>`).join(' ')}</p>` : ''}
-          <div class="tags">${[c.industry, c.location, c.size_band].filter(v => v && v !== 'Unknown').map(t => `<span>${esc(t)}</span>`).join('')}</div>
-          ${c.reused_from ? `<p class="mini">Reused research from ${esc(new Date(c.reused_from.at).toLocaleDateString())} · <button type="button" class="alt" data-alt="${esc(c.domain ? `${c.input_name}, ${c.domain}` : c.input_name)}" data-fresh>Research again</button></p>` : ''}</div>
-      </header>
-      <p class="summary">${esc(c.summary)}</p>
-      <div class="verdict wtb-${esc(c.willingness_to_buy)}"><b>Willingness to buy: ${esc(c.willingness_to_buy)}</b>${c.user_notes ? ' <span class="pill">updated with your notes</span>' : ''}<p>${esc(clean(c.verdict))}</p>${c.pitch_angle ? `<p><b>Pitch angle:</b> ${esc(clean(c.pitch_angle))}</p>` : ''}</div>
-      ${lastResult ? decisionBar(c) : ''}
-      <div class="tabs" role="tablist">
-        ${tabButton('overview', 'Fit & signals')}${tabButton('financials', 'Financials')}${growth ? tabButton('growth', 'Growth plan') + tabButton('recommend', 'Recommendation') : ''}${lastResult ? tabButton('notes', c.user_notes ? 'Your notes ✓' : 'Your notes') : ''}
-        ${lastResult ? tabButton('leads', `Leads${c.people.length ? ` (${c.people.length})` : ''}`) : ''}        ${lastResult && c.people.some(p => p.saved) ? tabButton('messages', `Messages (${c.people.filter(p => p.saved).length})`) : ''}
-        ${tabButton('evidence', `Evidence (${verified})`)}
-      </div>
-      ${panel('overview', `<div class="cols">
-        <div><div class="fit"><div class="score tier-${esc(c.tier)}"><strong>${c.fit_score}</strong><small>${esc(c.tier)}</small></div><p class="mini">Fit score out of 100: Priority 75+, Qualified 60+, Nurture 40+, below that Disqualify.</p></div>
-          <h4>Score breakdown</h4>${Object.entries(c.score_breakdown).map(([k, v]) => `<div class="bar"><span>${LABELS[k] || k}</span><i><b style="width:${v}%"></b></i><em>${v}</em></div>`).join('')}
-          <h4>Why they'd buy</h4>${list(c.fit_reasons)}
-          <h4>Why they might not</h4>${list(c.objections)}</div>
-        <div><h4>Buying signals</h4>${c.buying_signals.length ? `<ul>${c.buying_signals.map(b => `<li>${esc(clean(b.signal))}${b.date && !/unknown/i.test(b.date) ? ` <em>(${esc(b.date)})</em>` : ''}${b.url ? ` <a href="${safeUrl(b.url)}" target="_blank" rel="noreferrer">${esc(host(b.url))}</a>` : ''}</li>`).join('')}</ul>` : '<p class="mini">None found.</p>'}
-          ${groupOf(c).length ? `<h4>Group &amp; related companies</h4>${list(groupOf(c))}<p class="mini">Owners, parents, subsidiaries, sister companies and investors with a stake, as the sources name them. Never used as the case study.</p>` : ''}
-          <h4>Who to approach</h4>${list(c.buyer_titles?.length ? c.buyer_titles : c.buying_functions)}</div>
-      </div>
-      <p class="mini">Read ${c.pages_read} pages · ${c.meets_min_evidence ? 'meets minimum evidence' : 'below minimum evidence — verify before outreach'}</p>`)}
-      ${growth ? panel('growth', `${c.growth_business?.length || c.growth_technical?.length ? `<div class="cols">
+    const tabButton = (id, label) => `<button type="button" class="itab" role="tab" data-tab="${id}" aria-selected="${tab === id}">${label}</button>`;
+    const panel = (id, html) => `<div class="panel-stack" data-panel="${id}" ${tab === id ? '' : 'hidden'}>${html}</div>`;
+    const decision = c.review?.decision, savedLeads = c.people.filter(p => p.saved).length;
+    const [tierCls, tierText] = TIER_TAG[c.tier] || ['', c.tier];
+    const date = c.reused_from?.at || researched;
+    return `<article class="card" data-id="${esc(c.id)}" ${c.id === selected ? '' : 'hidden'}>
+      <section class="cc head" aria-label="${esc(c.name)}">
+        <div class="dh">
+          <div class="dh-main">
+            <h2>${esc(c.name)}</h2>
+            <div class="meta"><a class="dom" href="${safeUrl(c.website)}" target="_blank" rel="noreferrer">${esc(c.domain || 'no website found')}</a>${date ? `<span aria-hidden="true">·</span><span>Researched ${esc(new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : ''}${c.reused_from ? '<span class="ctag info">From earlier research</span>' : ''}${c.user_notes ? '<span class="ctag">Updated with your notes</span>' : ''}</div>
+            ${c.identity_confidence !== 'high' ? `<p class="hint warn">${esc(c.identity_confidence)} confidence this is “${esc(c.input_name)}”</p>` : ''}
+            ${c.alternatives?.length ? `<p class="hint">Not the company you meant? Research instead: ${c.alternatives.map(a => `<button type="button" class="alt" data-alt="${esc(`${a.name}, ${a.domain}`)}">${esc(a.name)} (${esc(a.domain)})</button>`).join(' ')}</p>` : ''}
+            ${c.reused_from ? `<p class="hint">Reused research from ${esc(new Date(c.reused_from.at).toLocaleDateString())} · <button type="button" class="alt" data-alt="${esc(c.domain ? `${c.input_name}, ${c.domain}` : c.input_name)}" data-fresh>Research again</button></p>` : ''}
+          </div>
+          ${lastResult ? `<div class="act">
+            <button type="button" class="btn" data-decision="rejected" aria-pressed="${decision === 'rejected'}">${decision === 'rejected' ? 'Rejected' : 'Reject'}</button>
+            <button type="button" class="btn p" data-decision="accepted" aria-pressed="${decision === 'accepted'}">${icon.tick}${decision === 'accepted' ? 'Accepted' : 'Accept'}</button>
+            <button type="button" class="btn icon-btn" data-hide aria-label="Remove ${esc(c.name)} from the results" title="Remove from results">×</button>
+          </div>` : ''}
+        </div>
+        <p class="hint say" role="status">${lastResult && !decision ? (config.people.length ? `Accepting finds up to ${config.max_people} decision makers (Director level and above).` : 'Accept the company to find its decision makers.') : ''}</p>
+        <div class="stats">
+          <div class="stat"><span>Fit score</span><b>${c.fit_score} <small>/ 100</small></b><div class="meter"><i class="${scoreClass(c.fit_score)}" style="width:${Math.max(2, c.fit_score)}%"></i></div></div>
+          <div class="stat"><span>Tier</span><b>${esc(c.tier)}</b><span class="ctag ${tierCls}">${esc(tierText)}</span></div>
+          <div class="stat"><span>Willing to buy</span><b class="cap">${esc(c.willingness_to_buy)}</b><span class="hint">from buying signals</span></div>
+          <div class="stat"><span>Leads</span><b>${savedLeads} <small>of ${c.people.length} accepted</small></b>${savedLeads ? '<button type="button" class="alt" data-goto="outreach">Go to Outreach</button>' : `<span class="hint">${decision === 'accepted' ? 'Find them in the Leads tab' : 'Accept to find leads'}</span>`}</div>
+        </div>
+        <nav class="itabs" role="tablist" aria-label="Company sections">
+          ${tabButton('overview', 'Fit &amp; signals')}${tabButton('financials', 'Financials')}${growth ? tabButton('growth', 'Growth plan') + tabButton('recommend', 'Recommendation') : ''}${lastResult ? tabButton('notes', c.user_notes ? 'Your notes ✓' : 'Your notes') : ''}${lastResult ? tabButton('leads', `Leads${c.people.length ? ` <span class="atn">${c.people.length}</span>` : ''}`) : ''}
+          ${tabButton('evidence', `Evidence <span class="atn">${verified}</span>`)}
+        </nav>
+      </section>
+
+      ${panel('overview', `
+        <section class="cc"><h3>Assessment</h3><p class="body">${esc(c.summary)}</p>
+          <div class="verdict wtb-${esc(c.willingness_to_buy)}"><b>Willingness to buy: ${esc(c.willingness_to_buy)}</b><p>${esc(clean(c.verdict))}</p></div>
+          ${[c.industry, c.location, c.size_band].some(v => v && v !== 'Unknown') ? `<div class="chips flat">${[c.industry, c.location, c.size_band].filter(v => v && v !== 'Unknown').map(t => `<span class="ctag">${esc(t)}</span>`).join('')}</div>` : ''}
+        </section>
+        <div class="two">
+          <section class="cc"><h3>Score breakdown</h3>${Object.entries(c.score_breakdown).map(([k, v]) => `<div class="bar"><span>${LABELS[k] || k}</span><i><b style="width:${v}%"></b></i><em>${v}</em></div>`).join('')}
+            <p class="hint">Fit score out of 100: Priority 75+, Qualified 60+, Nurture 40+, below that Disqualify. Read ${c.pages_read} pages · ${c.meets_min_evidence ? 'meets minimum evidence' : 'below minimum evidence — verify before outreach'}.</p></section>
+          <section class="cc"><h3>Pitch angle</h3>${c.pitch_angle ? `<div class="pitch">${esc(clean(c.pitch_angle))}</div>` : '<p class="hint">None written.</p>'}</section>
+        </div>
+        <div class="two">
+          <section class="cc"><div class="shd">${icon.check}<h3>Why it fits</h3></div>${bullets(c.fit_reasons)}</section>
+          <section class="cc"><div class="shd">${icon.warn}<h3>Likely objections</h3></div>${bullets(c.objections)}</section>
+        </div>
+        <section class="cc"><h3>Buying signals</h3>${c.buying_signals.length ? `<ul class="b signals">${c.buying_signals.map(b => `<li>${esc(clean(b.signal))}${b.date && !/unknown/i.test(b.date) ? ` <span class="hint">(${esc(b.date)})</span>` : ''}${b.url ? ` <a href="${safeUrl(b.url)}" target="_blank" rel="noreferrer">${esc(host(b.url))}</a>` : ''}</li>`).join('')}</ul>` : '<p class="hint">None found.</p>'}</section>
+        <div class="two">
+          <section class="cc"><h3>${c.next_steps?.length ? 'Recommended next steps' : 'Who to approach'}</h3>${bullets(c.next_steps?.length ? c.next_steps : c.buyer_titles?.length ? c.buyer_titles : c.buying_functions, !!c.next_steps?.length)}</section>
+          <section class="cc"><h3>Group &amp; related companies</h3>${groupOf(c).length ? `${bullets(groupOf(c))}<p class="hint">Owners, parents, subsidiaries, sister companies and investors with a stake, as the sources name them. Never used as the case study.</p>` : '<p class="hint">None named in the sources.</p>'}</section>
+        </div>`)}
+      ${growth ? panel('growth', `<section class="cc"><h3>Ways this company could grow</h3>${c.growth_business?.length || c.growth_technical?.length ? `<div class="cols">
           <div><h4>Business growth</h4>${arrows(c.growth_business)}</div>
           <div><h4>Technical growth</h4>${arrows(c.growth_technical)}</div>
-        </div>` : hasGrowth ? '<p class="mini">Run this company again to see its business and technical growth ways.</p>' : growthWait}
-        <h4>Case study: a similar company that grew</h4>
+        </div>` : hasGrowth ? '<p class="hint">Run this company again to see its business and technical growth ways.</p>' : growthWait}</section>
+        <section class="cc"><h3>Case study: a similar company that grew</h3>
         ${c.case_study ? caseStudy(c.case_study)
           : c.peers?.length ? `<div class="peers">${c.peers.map(p => `<div><b>${esc(p.name)}</b>${p.what_they_do ? `<p class="mini">${esc(p.what_they_do)}</p>` : ''}<p>${esc(p.what_they_did || p.edge)}</p>${p.growth ? `<p class="gain">${esc(p.growth)}</p>` : ''}<a href="${safeUrl(p.url)}" target="_blank" rel="noreferrer" title="${esc(p.quote)}">${esc(host(p.url))} ↗</a></div>`).join('')}</div>`
-          : c.case_study_search ? '<p class="mini">No company doing the same work was found with proof of its growth, so none is shown.</p>'
-          : `<p class="mini">Find one company that does the same work as ${esc(c.name)} and grew its revenue, and how our product gets ${esc(c.name)} the same result.</p>`}
-        ${lastResult ? `<p><button type="button" class="alt-button" data-case>${c.case_study ? 'Find a different case study' : c.case_study_search ? 'Search again' : 'Find a case study'}</button> <span class="mini">searches the web</span></p>` : ''}`) : ''}
-      ${growth ? panel('recommend', !hasGrowth ? growthWait : `${c.growth_play ? `<div class="win"><h4>How our product helps them grow</h4><p>${esc(clean(c.growth_play))}</p></div>` : ''}
+          : c.case_study_search ? '<p class="hint">No company doing the same work was found with proof of its growth, so none is shown.</p>'
+          : `<p class="hint">Find one company that does the same work as ${esc(c.name)} and grew its revenue, and how our product gets ${esc(c.name)} the same result.</p>`}
+        ${lastResult ? `<div class="act"><button type="button" class="btn" data-case>${c.case_study ? 'Find a different case study' : c.case_study_search ? 'Search again' : 'Find a case study'}</button></div>` : ''}</section>`) : ''}
+      ${growth ? panel('recommend', !hasGrowth ? `<section class="cc">${growthWait}</section>` : `<section class="cc">${c.growth_play ? `<div class="win"><h4>How our product helps them grow</h4><p>${esc(clean(c.growth_play))}</p></div>` : ''}
         ${c.product_solutions?.length ? `<h4>How our platform solves their growth points</h4><table class="solve">${c.product_solutions.map(x => `<tr><td>${esc(clean(x.growth_point))}</td><td>→ ${esc(clean(x.how_product_helps))}</td></tr>`).join('')}</table>`
           : c.growth_levers?.length ? `<h4>How our platform helps</h4>${arrows(c.growth_levers)}` : ''}
-        ${c.product_extras?.length ? `<h4>More ways our product can drive growth</h4>${list(c.product_extras)}` : ''}
-        <div class="cols">
-          <div><h4>How to win them</h4>${list(c.path_to_win)}</div>
-          <div>${c.next_steps?.length ? `<h4>Recommended next steps</h4>${list(c.next_steps)}` : ''}
-            ${c.similar_companies?.length ? `<h4>Research next</h4><p class="mini">${c.similar_companies.map(esc).join(' · ')}</p><button type="button" class="alt" data-alt="${esc(c.similar_companies.join('\n'))}">Put these in the form</button>` : ''}</div>
+        ${c.product_extras?.length ? `<h4>More ways our product can drive growth</h4>${list(c.product_extras)}` : ''}</section>
+        <div class="two">
+          <section class="cc"><h3>How to win them</h3>${bullets(c.path_to_win)}</section>
+          <section class="cc"><h3>${c.next_steps?.length ? 'Recommended next steps' : 'Research next'}</h3>${c.next_steps?.length ? bullets(c.next_steps, true) : ''}
+            ${c.similar_companies?.length ? `<p class="hint">${c.similar_companies.map(esc).join(' · ')}</p><div class="act"><button type="button" class="btn sm" data-alt="${esc(c.similar_companies.join('\n'))}">Put these in the research form</button></div>` : c.next_steps?.length ? '' : '<p class="hint">No similar companies suggested.</p>'}</section>
         </div>`) : ''}
-      ${panel('financials', `<dl class="financials">${Object.entries(FINANCIALS).map(([k, label]) => `<div><dt>${label}</dt><dd>${figure(c.financials[k])}</dd></div>`).join('')}</dl>${capacity(c.buying_capacity)}`)}
-      ${panel('evidence', `<p class="mini">${verified} quotes found word for word on the pages${inferred ? `, ${inferred} not found (faded)` : ''}.</p>
-        ${c.evidence.map(e => `<blockquote class="${e.status}"><p>“${esc(e.quote)}”</p><footer><span class="pill">${esc(LABELS[e.supports] || e.supports)}</span> <span class="pill ${e.status}">${e.status}</span> ${esc(e.claim)} ${e.url ? `<a href="${safeUrl(e.url)}" target="_blank" rel="noreferrer">${esc(host(e.url))} ↗</a>` : ''}</footer></blockquote>`).join('')}
-        ${c.unknowns.length ? `<h4>Couldn't verify</h4>${list(c.unknowns)}` : ''}`)}
-      ${lastResult ? panel('notes', `<p class="mini">Know something about ${esc(c.name)} that the web research missed or got wrong — team size, current tools, budget, pain points, a contact, plans? Add it here and the agent re-judges the fit and rewrites the growth plan using it. Your notes count as first-hand facts.</p>
-        <textarea class="notes" maxlength="3000" placeholder="e.g. They run client service on Excel and WhatsApp; the COO told us they want to double advisors without hiring; budget review in March.">${esc(c.user_notes?.text || '')}</textarea>
-        <p><button type="button" data-notes>${c.user_notes ? 'Update again with my notes' : 'Update results with my notes'}</button></p>
-        ${c.user_notes ? `<p class="mini">Last updated ${esc(new Date(c.user_notes.updated_at).toLocaleString())} · score before your notes: ${c.user_notes.score_before} → now ${c.fit_score}</p>` : ''}`) : ''}
-      ${lastResult ? panel('leads', leadsPanel(c)) + panel('messages', messagesPanel(c)) : ''}
+      ${panel('financials', `<section class="cc"><h3>Financials</h3><dl class="financials">${Object.entries(FINANCIALS).map(([k, label]) => `<div><dt>${label}</dt><dd>${figure(c.financials[k])}</dd></div>`).join('')}</dl>${capacity(c.buying_capacity)}</section>`)}
+      ${lastResult ? panel('notes', `<section class="cc">
+        <div class="shd"><h3 class="grow">Your notes</h3><span class="hint">Facts the web couldn't verify</span></div>
+        <textarea class="notes ta" rows="3" maxlength="3000" aria-label="Your notes about ${esc(c.name)}" placeholder="e.g. We met their COO at a conference; they are reviewing vendors in Q1.">${esc(c.user_notes?.text || '')}</textarea>
+        <div class="act"><span class="hint grow">${c.user_notes ? `Last updated ${esc(new Date(c.user_notes.updated_at).toLocaleString())} · score before your notes: ${c.user_notes.score_before} → now ${c.fit_score}` : 'The company is re-scored and its plan rewritten with your notes, counted as first-hand facts.'}</span><button type="button" class="btn" data-notes>${c.user_notes ? 'Save and re-score again' : 'Save and re-score'}</button></div>
+      </section>`) : ''}
+      ${lastResult ? panel('leads', `<section class="cc leads-cc">${leadsPanel(c)}</section>`) : ''}
+      ${panel('evidence', `<section class="cc"><h3>Evidence</h3>
+        <span class="hint">The quotes behind every score and claim, found word for word on the pages read${inferred ? `; ${inferred} not found are faded` : ''}.</span>
+        <div>${c.evidence.map((e, i) => `<div class="q ${e.status}"><span class="cite">${i + 1}</span><blockquote>${esc(e.quote)}<span class="q-claim">${esc(LABELS[e.supports] || e.supports)} · ${esc(e.claim)}</span></blockquote>${e.url ? `<a href="${safeUrl(e.url)}" target="_blank" rel="noreferrer">${esc(host(e.url))}</a>` : ''}</div>`).join('') || '<p class="hint">No quotes found.</p>'}</div>
+        ${c.unknowns.length ? `<h4>Couldn't verify</h4>${bullets(c.unknowns)}` : ''}</section>`)}
+
+
     </article>`;
   }).join('');
+  document.querySelector('#cards article.card:not([hidden]) .itab[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  updateHeader();
+  if (view === 'outreach') renderOutreach();
 }
+
+// ---------- Outreach: accepted leads and their drafted messages ----------
+let leadSel = null, leadFilter = 'all';
+const segOf = {}; // person id -> "email" | "li" | "follow"
+const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+const AVATAR = ['#15803d', '#2563eb', '#c2410c', '#9333ea', '#0f766e', '#b45309', '#be185d'];
+const avatarColor = n => AVATAR[[...String(n)].reduce((s, ch) => s + ch.charCodeAt(0), 0) % AVATAR.length];
+
+function outreachEditor(p, c) {
+  const m = p.message, seg = segOf[p.id] || 'email';
+  const segBtn = (k, label) => `<button type="button" role="tab" data-seg="${k}" aria-selected="${seg === k}" class="${seg === k ? 'on' : ''}">${label}</button>`;
+  return `<div class="outreach">
+    <div class="seg" role="tablist" aria-label="Message type">${segBtn('email', 'Email')}${segBtn('li', 'LinkedIn note')}${m.followup ? segBtn('follow', 'Follow-up') : ''}</div>
+    <div class="seg-pane" data-pane="email" ${seg === 'email' ? '' : 'hidden'}>
+      <div class="fld"><label class="lab">Subject<input class="msg-subject ta-inp" value="${esc(m.subject)}"/></label></div>
+      <div class="fld"><label class="lab">Message<textarea class="msg-email ta" rows="10">${esc(m.email)}</textarea></label></div>
+      <div class="act"><button type="button" class="btn" data-copy="email">Copy</button>${p.email ? `<button type="button" class="btn" data-send="mailto">Open in email app</button><button type="button" class="btn p" data-send="gmail">Open in Gmail</button>` : '<span class="hint">No email address found for this person.</span>'}</div>
+    </div>
+    <div class="seg-pane" data-pane="li" ${seg === 'li' ? '' : 'hidden'}>
+      <div class="fld"><label class="lab">LinkedIn note <span class="opt">(under 300 characters)</span><textarea class="msg-li ta" rows="4">${esc(m.linkedin_note)}</textarea></label></div>
+      <div class="act"><button type="button" class="btn" data-copy="li">Copy</button></div>
+    </div>
+    ${m.followup ? `<div class="seg-pane" data-pane="follow" ${seg === 'follow' ? '' : 'hidden'}>
+      <div class="fld"><label class="lab">LinkedIn follow-up <span class="opt">(send after they accept)</span><textarea class="msg-follow ta" rows="6">${esc(m.followup)}</textarea></label></div>
+      <div class="act"><button type="button" class="btn" data-copy="follow">Copy</button></div>
+    </div>` : ''}
+    <div class="fld"><label class="lab light">Change something? <input class="msg-feedback ta-inp" placeholder="e.g. shorter, or mention their hiring"/></label></div>
+    <div class="foot"><button type="button" class="btn" data-rewrite>Rewrite</button><span class="grow"></span>
+      <button type="button" class="btn" data-outreach="sent" aria-pressed="${p.outreach?.status === 'sent'}">Mark sent</button><button type="button" class="btn" data-outreach="skipped" aria-pressed="${p.outreach?.status === 'skipped'}">Skip</button></div>
+  </div>`;
+}
+
+function renderOutreach() {
+  const all = lastResult ? accepted(lastResult) : [], q = $('#lead-q').value.trim().toLowerCase();
+  const drafted = x => !!x.p.message;
+  const count = k => all.filter(x => k === 'all' || (k === 'drafted') === drafted(x)).length;
+  $('#lead-chips').innerHTML = [['all', 'All'], ['drafted', 'Drafted'], ['not', 'Not drafted']]
+    .map(([k, label]) => `<button type="button" class="chip${leadFilter === k ? ' on' : ''}" data-lead-filter="${k}" aria-pressed="${leadFilter === k}">${label} ${count(k)}</button>`).join('');
+  const rows = all.filter(x => (leadFilter === 'all' || (leadFilter === 'drafted') === drafted(x)) && (!q || `${x.p.name} ${x.p.title} ${x.c.name}`.toLowerCase().includes(q)));
+  if (!all.some(x => x.p.id === leadSel)) leadSel = all[0]?.p.id ?? null;
+  $('#lead-table').innerHTML = rows.length ? `<table class="leads-t"><thead><tr><th>Lead</th><th>Company</th><th>Messages</th></tr></thead><tbody>${rows.map(({ p, c }) => `
+    <tr class="card${p.id === leadSel ? ' on' : ''}" data-id="${esc(c.id)}" data-lead-id="${esc(p.id)}">
+      <td><button type="button" class="pn" data-lead-pick="${esc(p.id)}"><span class="pa" style="background:${avatarColor(p.name)}">${esc(initials(p.name))}</span><span><b>${esc(p.name)}</b>${esc(p.title || '')}</span></button></td>
+      <td>${esc(c.name)}</td>
+      <td>${p.message ? `<span class="ctag ${p.outreach?.status === 'skipped' ? '' : 'ok'}">${p.outreach?.status === 'sent' ? 'Sent' : p.outreach?.status === 'skipped' ? 'Skipped' : 'Drafted'}</span>` : `<button type="button" class="btn sm" data-person="${esc(p.id)}" data-lead="accept">Draft messages</button>`}<span class="sr" role="status"></span></td>
+    </tr>`).join('')}</tbody></table>`
+    : `<p class="hint empty">${all.length ? 'No lead matches this filter.' : 'No accepted leads yet. Accept a company in Results, then accept the leads you want to contact.'}</p>`;
+  const sel = all.find(x => x.p.id === leadSel);
+  $('#lead-detail').innerHTML = !sel ? '<h3>No lead selected</h3><p class="hint">Accepted leads and their drafted messages appear here.</p>' : (({ p, c }) => `
+    <div class="card lead-card" data-id="${esc(c.id)}"><ul class="messages"><li data-lead-id="${esc(p.id)}">
+      <div class="lh"><span class="pa big" style="background:${avatarColor(p.name)}">${esc(initials(p.name))}</span>
+        <div class="grow"><h2>${esc(p.name)}</h2><div class="hint">${esc(p.title || '')} · ${esc(c.name)}</div></div>
+        ${p.profile_url ? `<a class="btn sm" href="${profileUrl(p)}" target="_blank" rel="noreferrer">LinkedIn profile</a>` : `<a class="btn sm" href="${linkedinSearch(p, c)}" target="_blank" rel="noreferrer">Find on LinkedIn</a>`}</div>
+      ${p.reason ? `<div class="why"><b>Why this person:</b> ${esc(clean(p.reason))}</div>` : ''}
+      <p class="hint say" role="status">${p.outreach ? `Marked ${esc(p.outreach.status)} on ${esc(new Date(p.outreach.at).toLocaleDateString())}.` : ''}</p>
+      ${p.message ? outreachEditor(p, c) : `${p.message_error ? `<p class="hint warn">Messages not written: ${esc(p.message_error)}</p>` : '<p class="hint">No messages drafted yet.</p>'}<div class="act"><button type="button" class="btn p" data-person="${esc(p.id)}" data-lead="accept">Draft messages</button></div>`}
+      <span class="hint">Nothing is sent automatically. Open in Gmail creates a draft you send yourself.</span>
+    </li></ul></div>`)(sel);
+  updateHeader();
+}
+$('#lead-q').addEventListener('input', renderOutreach);
+$('#lead-chips').addEventListener('click', e => { const b = e.target.closest('[data-lead-filter]'); if (b) { leadFilter = b.dataset.leadFilter; renderOutreach(); } });
 
 function download(name, text, type) {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
@@ -632,19 +813,17 @@ $('#dl-format').onchange = () => { $('#dl-what').disabled = ['json', 'pdf'].incl
 
 // ---------- Find companies from an ideal customer profile ----------
 let found = [], foundFor = '';
-document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => showMode(b.dataset.mode); });
-function showMode(mode) {
-  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode));
-  $('#find').hidden = mode !== 'find'; $('#research').hidden = mode !== 'research';
-}
 const foundLine = c => c.domain ? `${c.name}, ${c.domain}` : c.name;
 const picked = () => [...document.querySelectorAll('#found-list input:checked')].map(i => found[+i.value]);
+const sendLabel = () => { const n = picked().length; $('#found-research').textContent = n ? `Send ${n} to research below` : 'Send to research below'; };
+$('#found-list').addEventListener('change', sendLabel);
 function showFound() {
   $('#found').hidden = !found.length;
-  $('#found-list').innerHTML = found.map((c, i) => `<li><input type="checkbox" value="${i}" checked aria-label="Select ${esc(c.name)}">
-    <b>${esc(c.name)}${c.domain ? ` <a href="${safeUrl('https://' + c.domain)}" target="_blank" rel="noreferrer">${esc(c.domain)} ↗</a>` : ' <span class="mini">website not confirmed</span>'}</b>
-    <p>${esc(c.why)}</p><p class="mini">found on <a href="${safeUrl(c.source)}" target="_blank" rel="noreferrer">${esc(host(c.source))}</a></p></li>`).join('');
-  $('#find-go').innerHTML = found.length ? 'Find 5 more' : 'Find 5 companies';
+  $('#found-list').innerHTML = found.map((c, i) => `<li class="sug"><input type="checkbox" value="${i}" checked aria-label="Select ${esc(c.name)}">
+    <div><b>${esc(c.name)}${c.domain ? ` <a href="${safeUrl('https://' + c.domain)}" target="_blank" rel="noreferrer">${esc(c.domain)}</a>` : ' <span class="hint">website not confirmed</span>'}</b>
+    <span>${esc(c.why)}</span><span class="hint">Found on <a href="${safeUrl(c.source)}" target="_blank" rel="noreferrer">${esc(host(c.source))}</a></span></div></li>`).join('');
+  $('#find-go').textContent = found.length ? 'Suggest 5 more' : 'Suggest 5 companies';
+  sendLabel();
   askClear(false); // a changed list closes any open "clear?" question
 }
 $('#find-go').onclick = async () => {
@@ -680,7 +859,7 @@ $('#found-research').onclick = () => {
   const lines = picked().map(foundLine);
   if (!lines.length) { $('#find-status').textContent = 'Tick at least one company.'; return; }
   $('#run-form [name=companies]').value = lines.join('\n');
-  showMode('research'); $('#run-form [name=companies]').focus();
+  $('#research').scrollIntoView({ behavior: 'smooth' }); $('#run-form [name=companies]').focus();
 };
 
 // ---------- Chat assistant: pick a researched company, then ask about it ----------
@@ -693,7 +872,7 @@ const postJson = async (url, body) => {
   return data;
 };
 function openChat(open) {
-  $('#chat').hidden = !open; $('#chat-open').hidden = open; $('#chat-open').setAttribute('aria-expanded', open);
+  $('#chat').hidden = !open; $('#chat-open').setAttribute('aria-expanded', open);
   if (open && !chatWith) pickCompany();
   if (open && chatWith) $('#chat-q').focus();
 }
@@ -736,7 +915,7 @@ const answerHtml = m => formatAnswer(m.text) + (m.sources?.length
 const typing = label => `<span class="typing" role="status" aria-label="${esc(label)}"><i></i><i></i><i></i></span>`;
 async function pickCompany() {
   chatWith = null; $('#chat-form').hidden = true; $('#chat-change').hidden = true; chatLog.innerHTML = '';
-  addMsg('bot', '<p>Which company should we dig into?</p>');
+  $('#chat-name').textContent = 'Research assistant'; $('#chat-sub').textContent = 'Answers from your research';
   const wait = addMsg('bot', typing('Loading your researched companies'));
   try {
     const { companies } = await postJson('/api/chat/companies', {});
@@ -746,23 +925,26 @@ async function pickCompany() {
   } catch (err) { wait.innerHTML = `<p>${esc(err.message)}</p>`; }
 }
 
-// A search box instead of every company at once: the 3 most recent show until you type, then up to 6 matches.
+// Every researched company, newest first: the ones already asked about on top, a filter box and two chips to narrow it.
 function companySearch(companies) {
   const box = document.createElement('div'); box.className = 'company-search';
-  box.innerHTML = '<input type="search" placeholder="Search a researched company…" aria-label="Search a researched company"><div class="chips" role="listbox"></div>';
-  const input = box.querySelector('input'), list = box.querySelector('.chips');
-  const label = c => `${c.name} · ${c.fit_score} ${c.tier}${c.messages ? ` · ${c.messages / 2} asked` : ''}`;
-  const pick = c => { box.remove(); chooseCompany(c); };
+  let only = 'all';
+  box.innerHTML = '<input type="search" placeholder="Search a researched company…" aria-label="Search a researched company"><div class="chips flat pick-chips"></div><div class="pick-groups"></div><span class="mini">Every company you have researched, newest first. Pick one to continue its chat.</span>';
+  const input = box.querySelector('input'), chipBox = box.querySelector('.pick-chips'), groups = box.querySelector('.pick-groups');
+  const asked = c => c.messages > 0;
+  const row = c => `<button type="button" class="pick-row" data-i="${companies.indexOf(c)}"><span class="sc ${scoreClass(c.fit_score)}">${esc(c.fit_score ?? '–')}</span><span class="pick-name"><b>${esc(c.name)}</b><small>${esc(c.tier || '')}${c.at ? ` · researched ${esc(new Date(c.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}` : ''}</small></span>${asked(c) ? `<span class="pick-n">${c.messages} messages</span>` : ''}</button>`;
   const show = () => {
     const q = input.value.trim().toLowerCase();
-    const hits = q ? companies.filter(c => `${c.name} ${c.domain || ''}`.toLowerCase().includes(q)).slice(0, 6) : companies.slice(0, 3);
-    list.innerHTML = '';
-    if (!q) list.append(Object.assign(document.createElement('span'), { className: 'mini', textContent: 'Recent:' }));
-    if (!hits.length) list.append(Object.assign(document.createElement('span'), { className: 'mini', textContent: 'No researched company matches. Research it first, then ask here.' }));
-    for (const c of hits) list.append(Object.assign(document.createElement('button'), { type: 'button', textContent: label(c), onclick: () => pick(c) }));
+    const hits = companies.filter(c => (only === 'all' || asked(c)) && (!q || `${c.name} ${c.domain || ''}`.toLowerCase().includes(q)));
+    chipBox.innerHTML = [['all', `All ${companies.length}`], ['asked', `Asked before ${companies.filter(asked).length}`]].map(([k, label]) => `<button type="button" class="chip${only === k ? ' on' : ''}" data-only="${k}">${label}</button>`).join('');
+    const before = hits.filter(asked), other = hits.filter(c => !asked(c));
+    groups.innerHTML = !hits.length ? '<p class="mini">No researched company matches. Research it first, then ask here.</p>'
+      : (before.length ? `<div class="pick-h">Asked before</div>${before.map(row).join('')}` : '') + (other.length ? `<div class="pick-h">Other researched companies</div>${other.map(row).join('')}` : '');
   };
+  chipBox.onclick = e => { const b = e.target.closest('[data-only]'); if (b) { only = b.dataset.only; show(); } };
+  groups.onclick = e => { const b = e.target.closest('.pick-row'); if (b) { box.remove(); chooseCompany(companies[+b.dataset.i]); } };
   input.oninput = show;
-  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); list.querySelector('button')?.click(); } }; // Enter takes the first match
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); groups.querySelector('.pick-row')?.click(); } }; // Enter takes the first match
   show(); chatLog.append(box); input.focus();
 }
 
@@ -773,8 +955,16 @@ async function chooseCompany(c) {
   try {
     const data = await postJson('/api/chat', { run_id: c.run_id, company_id: c.company_id });
     wait.remove();
-    addMsg('bot', `<p>Okay, <b>${esc(data.name)}</b> (score ${esc(data.fit_score)}, ${esc(data.tier)}, ${esc(data.willingness_to_buy)} willingness to buy). What would you like to know?</p>`);
-    for (const m of data.chat) addMsg(m.role === 'user' ? 'me' : 'bot', m.role === 'user' ? `<p>${esc(m.text)}</p>` : answerHtml(m));
+    $('#chat-name').textContent = data.name;
+    $('#chat-sub').textContent = `Fit ${data.fit_score} · ${data.tier} · answers from your research`;
+    // Earlier messages grouped by day, the way the design shows them.
+    const today = new Date().toDateString(); let lastDay = '';
+    for (const m of data.chat) {
+      const d = m.at ? new Date(m.at) : null, day = d ? d.toDateString() : '';
+      if (day && day !== lastDay) { lastDay = day; chatLog.append(Object.assign(document.createElement('span'), { className: 'day', textContent: day === today ? 'Today' : `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · earlier chat` })); }
+      addMsg(m.role === 'user' ? 'me' : 'bot', m.role === 'user' ? `<p>${esc(m.text)}</p>` : answerHtml(m));
+    }
+    if (!data.chat.length) addMsg('bot', `<p>Ask anything about <b>${esc(data.name)}</b>: answers come from its saved research (${esc(data.willingness_to_buy)} willingness to buy).</p>`);
     const fit = (data.fit_score ?? 0) >= 40;
     chips(['How can they grow their revenue?', 'Can our product do this for them?', fit ? 'Who should I contact first, and with what?' : 'What would change their mind about buying?',
       'What is their biggest objection, and how do I answer it?', 'Draft a 3-line opener for their decision maker.'].map(q => [q, () => sendQuestion(q)]));

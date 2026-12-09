@@ -3,7 +3,7 @@
 Passages go out in numbered batches; every passage gets a 0-100 score, returned as 0..1 so callers can sort on it."""
 import os
 
-from .llm import ask_json, provider
+from .llm import ask_json, flow, provider
 from .web import map_limit
 
 BATCH = 40          # passages per call: enough to share the instructions, few enough that no id is skipped
@@ -24,7 +24,9 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["scores"
 
 def rerank_model():
     """OPENAI_RERANK_MODEL under OpenAI; otherwise RERANK_MODEL if it names a Claude model (an old local-model value is ignored)."""
-    if provider() == "openai":
+    if flow().get("model"):
+        return flow()["model"]
+    if provider() != "anthropic":
         return os.environ.get("OPENAI_RERANK_MODEL") or "gpt-5-mini"
     name = (os.environ.get("RERANK_MODEL") or "").strip()
     return name if name.startswith("claude-") else "claude-haiku-5-5"

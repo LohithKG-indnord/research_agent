@@ -20,7 +20,7 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY", "PARALLEL_API_KEY", "SEARCH_PROVIDER", "LLM_PROVIDER"):
+    for key in ("EXA_API_KEY", "HUNTER_API_KEY", "APOLLO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY", "PARALLEL_API_KEY", "SEARCH_PROVIDER", "LLM_PROVIDER", "AGENT_CONFIG_JSON", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(web, "_robots", {})
     monkeypatch.setattr(web, "_next", {})
@@ -122,12 +122,12 @@ def test_pages_are_read_politely_with_an_honest_name_and_robots_txt_obeyed(monke
         return await real_http(method, url, headers=headers, **kw)
     monkeypatch.setattr(web, "http", spy)
     assert run(web.fetch_page("https://1.1.1.1/about"))["title"] == "Acme"
-    assert all(a.startswith("AccountFitAgent/") and "Mozilla" not in a for a in agents)  # no browser disguise
+    assert all(a.startswith("LeadResearcher/") and "Mozilla" not in a for a in agents)  # no browser disguise
     # A blocked page is never requested, and robots.txt is read once and cached.
     assert run(web.fetch_page("https://1.1.1.1/private/x")) is None
     assert calls == ["https://1.1.1.1/robots.txt", "https://1.1.1.1/about"]
     # Rules that name our bot are obeyed too.
-    robots["text"] = "User-agent: AccountFitAgent\nDisallow: /no-bots\n"
+    robots["text"] = "User-agent: LeadResearcher\nDisallow: /no-bots\n"
     monkeypatch.setattr(web, "_robots", {})
     assert run(web.fetch_page("https://1.1.1.1/no-bots")) is None
     # No robots.txt (404) means no rules; a server error on robots.txt means read nothing (RFC 9309).
@@ -1211,3 +1211,34 @@ def test_server_sends_security_headers_and_answers_only_its_own_host_names(monke
     assert TestClient(server.app, base_url="http://research.internal").get("/api/health").status_code == 200
     big = local.post("/api/hide", content=b"{}", headers={"Content-Type": "application/json", "Content-Length": "999999999"})
     assert big.status_code == 413
+
+
+def test_inside_flow_the_platform_picks_provider_model_and_key(monkeypatch):
+    from agent import llm, rerank
+    monkeypatch.setenv("LLM_PROVIDER", "openai")  # Flow's selection wins over the local setting
+    # flow-v1 (Flow's Claude harness): Anthropic with the org's model for every call.
+    monkeypatch.setenv("AGENT_CONFIG_JSON", json.dumps({"harness": "flow-v1", "harness_options": {"model": "claude-opus-5-5", "reasoning_effort": "default"}}))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-flow")
+    assert llm.provider() == "anthropic" and llm.ready()
+    assert llm.model() == llm.chat_model() == rerank.rerank_model() == "claude-opus-5-5"
+
+    # flow-v2 + Azure: calls go to the org's Azure deployment with Flow's key and Flow's prices.
+    monkeypatch.setenv("AGENT_CONFIG_JSON", json.dumps({"harness": "flow-v2", "harness_options": {
+        "provider": "azure", "model": "my-gpt", "endpoint": "https://acme.openai.azure.com/openai/v1",
+        "input_cost_per_million": 2, "output_cost_per_million": 8}}))
+    assert not llm.ready()
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az-key")
+    assert llm.provider() == "azure" and llm.model() == "my-gpt" == rerank.rerank_model()
+    calls = []
+
+    async def fake(method, url, **kw):
+        calls.append((url, kw["headers"], kw["json_body"]))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})
+    monkeypatch.setattr(web, "http", fake)
+    answer = run(llm.ask_text("s", "c", [{"role": "user", "content": "hi"}]))
+    url, headers, body = calls[0]
+    assert url == "https://acme.openai.azure.com/openai/v1/chat/completions" and headers["api-key"] == "az-key" and body["model"] == "my-gpt"
+    assert answer["text"] == "Hi." and abs(answer["usage"]["usd"] - 0.0028) < 1e-9
+
+    monkeypatch.setenv("AGENT_CONFIG_JSON", json.dumps({"harness": "flow-v2", "harness_options": {"provider": "bedrock", "model": "x"}}))
+    assert not llm.ready()

@@ -2,7 +2,6 @@ node_modules/
 env
 .env
 leads/
-models/
 __pycache__/
 .pytest_cache/
 .claude/settings.local.json

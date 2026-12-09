@@ -14,7 +14,7 @@ import httpx
 
 from .db import recorded
 
-BOT = "AccountFitAgent"
+BOT = "LeadResearcher"
 # An honest name, never a browser disguise, so site owners can see who reads them and can block us in robots.txt.
 UA = f"{BOT}/1.0 (+{os.environ.get('CRAWLER_CONTACT') or 'company research; obeys robots.txt'})"
 MIN_GAP = 1.0        # seconds between two requests to the same site

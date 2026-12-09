@@ -294,7 +294,7 @@ async def recorded(provider, stage, request, fn, meta=lambda raw: {}):
             )
             # Model prompts repeat page text already held as evidence, so only their hash is kept.
             if ok:
-                db.execute("INSERT INTO provider_responses VALUES (?, ?, ?, ?, ?, ?)", (cur.lastrowid, ORG, PROJECT, None if provider in ("anthropic", "openai") else to_json(request), to_json(raw), at))
+                db.execute("INSERT INTO provider_responses VALUES (?, ?, ?, ?, ?, ?)", (cur.lastrowid, ORG, PROJECT, None if provider in ("anthropic", "openai", "azure") else to_json(request), to_json(raw), at))
         except Exception as e:  # noqa: BLE001 - logging must never break a run
             print(f"Provider log failed: {e}")
 
